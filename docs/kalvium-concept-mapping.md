@@ -6,25 +6,25 @@ This document maps all **17 mandatory assessment concepts** to their exact imple
 
 ## Concept Checklist Summary
 
-| #   | Concept                                    | Status                         | Primary Location                                                                                        |
-| --- | ------------------------------------------ | ------------------------------ | ------------------------------------------------------------------------------------------------------- |
-| 1   | LLM API Integration                        | Implemented                    | `apps/server/src/ai/gemini-client.ts`                                                                   |
-| 2   | Prompt Engineering                         | Implemented                    | `apps/server/src/ai/prompt-builder.ts`                                                                  |
-| 3   | Structured Outputs                         | Implemented                    | `packages/shared/src/ai-analysis.ts`, `apps/server/src/ai/gemini-client.ts`                             |
-| 4   | Middleware                                 | Implemented                    | `apps/server/src/app.ts`, `apps/server/src/ai/ai-analysis-routes.ts`                                    |
-| 5   | Environment Variables & Secrets Management | Implemented                    | `apps/server/src/config.ts`, `apps/server/src/logger.ts`, `.env.example`                                |
-| 6   | Git Workflow                               | Verified & Documented          | `.github/workflows/ci.yml`, `docs/kalvium-concept-mapping.md`                                           |
-| 7   | Async Data Fetching from API               | Implemented                    | `apps/web/src/features/incidents/ai-analysis-api.ts`, `apps/web/src/lib/api-client.ts`                  |
-| 8   | JavaScript Async/Await                     | Implemented                    | `apps/server/src/ai/ai-analysis-service.ts`, `apps/server/src/ai/gemini-client.ts`                      |
-| 9   | JavaScript Closures                        | Implemented                    | `apps/server/src/ai/ai-analysis-routes.ts`, `apps/server/src/incidents/incident-repository.ts`          |
-| 10  | JavaScript Event Loop                      | Implemented                    | `apps/server/src/monitoring/worker-engine.ts`, `apps/server/src/ai/gemini-client.ts`                    |
-| 11  | JavaScript Hoisting                        | Implemented (Isolated Example) | `apps/server/src/examples/js-fundamentals.ts`                                                           |
-| 12  | Promises vs Callbacks                      | Implemented (Isolated Example) | `apps/server/src/examples/js-fundamentals.ts`                                                           |
-| 13  | React `useState`                           | Implemented                    | `apps/web/src/features/incidents/incident-ai-panel.tsx`                                                 |
-| 14  | MongoDB CRUD Operations                    | Implemented                    | `apps/server/src/ai/ai-analysis-repository.ts`, `apps/server/src/ai/ai-analysis-routes.ts`              |
-| 15  | MongoDB Schema Modelling                   | Implemented                    | `apps/server/src/ai/ai-analysis-model.ts`                                                               |
-| 16  | Relational Schema Design (PK / FK)         | Implemented                    | `apps/server/src/db/schema.ts`, `apps/server/drizzle/0000`–`0007`                                       |
-| 17  | SQL JOINs (PostgreSQL)                     | Implemented                    | `apps/server/src/incidents/incident-repository.ts`, `apps/server/src/analytics/analytics-repository.ts` |
+| #   | Concept                                    | Status                           | Primary Location                                                                                        |
+| --- | ------------------------------------------ | -------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| 1   | LLM API Integration                        | Implemented                      | `apps/server/src/ai/gemini-client.ts`                                                                   |
+| 2   | Prompt Engineering                         | Implemented                      | `apps/server/src/ai/prompt-builder.ts`                                                                  |
+| 3   | Structured Outputs                         | Implemented                      | `packages/shared/src/ai-analysis.ts`, `apps/server/src/ai/gemini-client.ts`                             |
+| 4   | Middleware                                 | Implemented                      | `apps/server/src/app.ts`, `apps/server/src/ai/ai-analysis-routes.ts`                                    |
+| 5   | Environment Variables & Secrets Management | Implemented                      | `apps/server/src/config.ts`, `apps/server/src/logger.ts`, `.env.example`                                |
+| 6   | Git Workflow                               | Verified & Documented            | `.github/workflows/ci.yml`, `docs/kalvium-concept-mapping.md`                                           |
+| 7   | Async Data Fetching from API               | Implemented                      | `apps/web/src/features/incidents/ai-analysis-api.ts`, `apps/web/src/lib/api-client.ts`                  |
+| 8   | JavaScript Async/Await                     | Implemented                      | `apps/server/src/ai/ai-analysis-service.ts`, `apps/server/src/ai/gemini-client.ts`                      |
+| 9   | JavaScript Closures                        | Implemented                      | `apps/server/src/ai/ai-analysis-routes.ts`, `apps/server/src/incidents/incident-repository.ts`          |
+| 10  | JavaScript Event Loop                      | Implemented (+ Isolated Example) | `apps/server/src/monitoring/worker-engine.ts`, `apps/server/src/examples/js-fundamentals.ts`            |
+| 11  | JavaScript Hoisting                        | Implemented (Isolated Example)   | `apps/server/src/examples/js-fundamentals.ts`                                                           |
+| 12  | Promises vs Callbacks                      | Implemented (Isolated Example)   | `apps/server/src/examples/js-fundamentals.ts`                                                           |
+| 13  | React `useState`                           | Implemented                      | `apps/web/src/features/incidents/incident-ai-panel.tsx`                                                 |
+| 14  | MongoDB CRUD Operations                    | Implemented                      | `apps/server/src/ai/ai-analysis-repository.ts`, `apps/server/src/ai/ai-analysis-routes.ts`              |
+| 15  | MongoDB Schema Modelling                   | Implemented                      | `apps/server/src/ai/ai-analysis-model.ts`                                                               |
+| 16  | Relational Schema Design (PK / FK)         | Implemented                      | `apps/server/src/db/schema.ts`, `apps/server/drizzle/0000`–`0007`                                       |
+| 17  | SQL JOINs (PostgreSQL)                     | Implemented                      | `apps/server/src/incidents/incident-repository.ts`, `apps/server/src/analytics/analytics-repository.ts` |
 
 ---
 
@@ -98,7 +98,8 @@ This document maps all **17 mandatory assessment concepts** to their exact imple
 
 ### 10. JavaScript Event Loop
 
-- **File paths:** `apps/server/src/monitoring/worker-engine.ts`, `apps/server/src/ai/gemini-client.ts`
+- **File paths:** `apps/server/src/monitoring/worker-engine.ts`, `apps/server/src/ai/gemini-client.ts`, and the isolated example `apps/server/src/examples/js-fundamentals.ts` (`demonstrateEventLoopOrder`, tested in `js-fundamentals.test.ts`)
+- **Executable example:** `demonstrateEventLoopOrder()` records the order in which code runs — synchronous code first, then every microtask (`promise.then`, `queueMicrotask`), then the `setTimeout(0)` macrotask — and the test asserts exactly that order.
 - **Implementation:** Node.js executes JS on a single event loop thread while offloading network and database I/O to libuv/OS asynchronous APIs. In `worker-engine.ts`, the monitoring loop manages up to `concurrency` checks concurrently using an active `Set<Promise<void>>`, non-blocking timer pauses (`setTimeout`), and `Promise.race` / `Promise.allSettled` during graceful shutdown. In `gemini-client.ts`, `AbortController` + `setTimeout` cancels stalled LLM calls without blocking other Express requests.
 - **Assessor explanation:** Because neither the monitoring worker nor the Gemini HTTP adapter blocks the main thread, Express can serve concurrent API users while background checks and LLM calls await network I/O.
 
