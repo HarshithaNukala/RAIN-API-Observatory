@@ -6,25 +6,25 @@ This document maps all **17 mandatory assessment concepts** to their exact imple
 
 ## Concept Checklist Summary
 
-| #   | Concept                                    | Status                         | Primary Location                                                                                        |
-| --- | ------------------------------------------ | ------------------------------ | ------------------------------------------------------------------------------------------------------- |
-| 1   | LLM API Integration                        | Implemented                    | `apps/server/src/ai/gemini-client.ts`                                                                   |
-| 2   | Prompt Engineering                         | Implemented                    | `apps/server/src/ai/prompt-builder.ts`                                                                  |
-| 3   | Structured Outputs                         | Implemented                    | `packages/shared/src/ai-analysis.ts`, `apps/server/src/ai/gemini-client.ts`                             |
-| 4   | Middleware                                 | Implemented                    | `apps/server/src/app.ts`, `apps/server/src/ai/ai-analysis-routes.ts`                                    |
-| 5   | Environment Variables & Secrets Management | Implemented                    | `apps/server/src/config.ts`, `apps/server/src/logger.ts`, `.env.example`                                |
-| 6   | Git Workflow                               | Verified & Documented          | `.github/workflows/ci.yml`, `docs/kalvium-concept-mapping.md`                                           |
-| 7   | Async Data Fetching from API               | Implemented                    | `apps/web/src/features/incidents/ai-analysis-api.ts`, `apps/web/src/lib/api-client.ts`                  |
-| 8   | JavaScript Async/Await                     | Implemented                    | `apps/server/src/ai/ai-analysis-service.ts`, `apps/server/src/ai/gemini-client.ts`                      |
-| 9   | JavaScript Closures                        | Implemented                    | `apps/server/src/ai/ai-analysis-routes.ts`, `apps/server/src/incidents/incident-repository.ts`          |
-| 10  | JavaScript Event Loop                      | Implemented                    | `apps/server/src/monitoring/worker-engine.ts`, `apps/server/src/ai/gemini-client.ts`                    |
-| 11  | JavaScript Hoisting                        | Implemented (Isolated Example) | `apps/server/src/examples/js-fundamentals.ts`                                                           |
-| 12  | Promises vs Callbacks                      | Implemented (Isolated Example) | `apps/server/src/examples/js-fundamentals.ts`                                                           |
-| 13  | React `useState`                           | Implemented                    | `apps/web/src/features/incidents/incident-ai-panel.tsx`                                                 |
-| 14  | MongoDB CRUD Operations                    | Implemented                    | `apps/server/src/ai/ai-analysis-repository.ts`, `apps/server/src/ai/ai-analysis-routes.ts`              |
-| 15  | MongoDB Schema Modelling                   | Implemented                    | `apps/server/src/ai/ai-analysis-model.ts`                                                               |
-| 16  | Relational Schema Design (PK / FK)         | Implemented                    | `apps/server/src/db/schema.ts`, `apps/server/drizzle/0000`–`0007`                                       |
-| 17  | SQL JOINs (PostgreSQL)                     | Implemented                    | `apps/server/src/incidents/incident-repository.ts`, `apps/server/src/analytics/analytics-repository.ts` |
+| #   | Concept                                    | Status                                              | Primary Location                                                                                        |
+| --- | ------------------------------------------ | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| 1   | LLM API Integration                        | Implemented                                         | `apps/server/src/ai/gemini-client.ts`                                                                   |
+| 2   | Prompt Engineering                         | Implemented                                         | `apps/server/src/ai/prompt-builder.ts`                                                                  |
+| 3   | Structured Outputs                         | Implemented                                         | `packages/shared/src/ai-analysis.ts`, `apps/server/src/ai/gemini-client.ts`                             |
+| 4   | Middleware                                 | Implemented                                         | `apps/server/src/app.ts`, `apps/server/src/ai/ai-analysis-routes.ts`                                    |
+| 5   | Environment Variables & Secrets Management | Implemented                                         | `apps/server/src/config.ts`, `apps/server/src/logger.ts`, `.env.example`                                |
+| 6   | Git Workflow                               | Verified & Documented                               | `.github/workflows/ci.yml`, `docs/kalvium-concept-mapping.md`                                           |
+| 7   | Async Data Fetching from API               | Implemented                                         | `apps/web/src/features/incidents/ai-analysis-api.ts`, `apps/web/src/lib/api-client.ts`                  |
+| 8   | JavaScript Async/Await                     | Implemented                                         | `apps/server/src/ai/ai-analysis-service.ts`, `apps/server/src/ai/gemini-client.ts`                      |
+| 9   | JavaScript Closures                        | Implemented                                         | `apps/server/src/ai/ai-analysis-routes.ts`, `apps/server/src/incidents/incident-repository.ts`          |
+| 10  | JavaScript Event Loop                      | Implemented                                         | `apps/server/src/monitoring/worker-engine.ts`, `apps/server/src/ai/gemini-client.ts`                    |
+| 11  | JavaScript Hoisting                        | Implemented (Isolated Examples, Backend + Frontend) | `apps/server/src/examples/js-fundamentals.ts`, `apps/web/src/examples/hoisting/hoisting-demos.ts`       |
+| 12  | Promises vs Callbacks                      | Implemented (Isolated Example)                      | `apps/server/src/examples/js-fundamentals.ts`                                                           |
+| 13  | React `useState`                           | Implemented                                         | `apps/web/src/features/incidents/incident-ai-panel.tsx`                                                 |
+| 14  | MongoDB CRUD Operations                    | Implemented                                         | `apps/server/src/ai/ai-analysis-repository.ts`, `apps/server/src/ai/ai-analysis-routes.ts`              |
+| 15  | MongoDB Schema Modelling                   | Implemented                                         | `apps/server/src/ai/ai-analysis-model.ts`                                                               |
+| 16  | Relational Schema Design (PK / FK)         | Implemented                                         | `apps/server/src/db/schema.ts`, `apps/server/drizzle/0000`–`0007`                                       |
+| 17  | SQL JOINs (PostgreSQL)                     | Implemented                                         | `apps/server/src/incidents/incident-repository.ts`, `apps/server/src/analytics/analytics-repository.ts` |
 
 ---
 
@@ -108,6 +108,64 @@ This document maps all **17 mandatory assessment concepts** to their exact imple
 - **Relevant function:** `demonstrateFunctionHoisting`
 - **Implementation:** An isolated, non-production executable example invokes a function declaration (`doubleValue`) before its lexical definition, demonstrates that reading a `const` before initialization throws a `ReferenceError` (Temporal Dead Zone), and contrasts that with `var` initializing to `undefined` (which is banned in RAIN production files via ESLint `no-var`).
 - **Assessor explanation:** Function declarations hoist both binding and body; `let`/`const` hoist the binding into a Temporal Dead Zone (`ReferenceError` before declaration); `var` hoists to function scope as `undefined`, which causes subtle bugs.
+
+### 11a. JavaScript — Hoisting (Frontend)
+
+- **Concept:** Hoisting is not code being moved to the top of the file. When a scope is entered, the engine creates a binding for every declaration in it before any line runs; what differs is how each binding is initialised. Function declarations are initialised with the function object, `var` with `undefined` (function-scoped), and `let`/`const` are left uninitialised in the Temporal Dead Zone (TDZ) until their declaration line executes, so reading them early throws a `ReferenceError`.
+- **Frontend implementation files:**
+  - `apps/web/src/examples/hoisting/hoisting-demos.ts`: four executable demos, each returning the outcomes the engine actually produced:
+    - `runFunctionDeclarationDemo` (A)
+    - `runVarDemo` (B)
+    - `runTemporalDeadZoneDemo` (C)
+    - `runFunctionExpressionDemo` (D)
+
+    `observe()` captures a value or a thrown error without crashing.
+
+  - `apps/web/src/examples/hoisting/hoisting-lesson-page.tsx`: the `HoistingLessonPage` React page. It runs the demos in the visitor's browser on mount (lazy `useState` initialiser), shows each source snippet next to the observed result, and has a "Run the demos again" button.
+  - `apps/web/src/router.tsx`: adds a public route, `/learn/javascript-hoisting`.
+    - It is loaded with React Router `lazy`, so it is a separate chunk and adds nothing to the dashboard bundle.
+    - It is not linked from the RAIN app navigation.
+- **How the code demonstrates hoisting:**
+  - **A. Function declarations:** `formatLatencyLabel(latencyMs)` is called above its `function` declaration and returns `"250 ms"`; `typeof` is `"function"` at that point.
+  - **B. `var`:**
+    - Reading `monitorStatus` before `var monitorStatus = status` runs gives `undefined`, because the declaration is processed at function entry and the assignment happens on the line.
+    - After the line, the value is `"HEALTHY"`.
+    - A `var` declared inside a block is still visible after the block.
+  - **C. `let`/`const`:**
+    - Reading a `const` or a `let` before initialisation throws `ReferenceError`; after initialisation it reads normally.
+    - A shadowing step proves the binding really is hoisted. Inside a block, reading `environment` before an inner `const environment` throws `ReferenceError` instead of falling back to the outer `'outer'` value.
+  - **D. Function expressions and arrow functions:**
+    - Calling a `const` arrow function or a `let` function expression before its line throws `ReferenceError` (TDZ).
+    - A `var` function expression is `undefined` early, so calling it throws `TypeError` ("is not a function").
+    - All three work after their lines run. Only the variable is hoisted, not the function value assigned to it.
+  - **Implementation notes:**
+    - Early reads go through closures. TypeScript rejects a direct read of a `let`/`const` before its declaration, and the closure shows that what matters is when the read runs, not where it is written.
+    - Inputs are passed as parameters, so the production minifier cannot fold literals and hide the behaviour.
+    - The `var` lines carry targeted `eslint-disable-next-line no-var` comments with a stated reason. Production RAIN code still uses only `let`/`const`.
+- **Tests:**
+  - `apps/web/src/examples/hoisting/hoisting-demos.test.ts` (18 tests) asserts the real engine outcomes:
+    - function declarations callable early
+    - `var` is `undefined` before assignment and ignores block scope
+    - `let`/`const` TDZ `ReferenceError`, including the shadowing proof and the contrast with `var`
+    - the `ReferenceError` vs `TypeError` split for arrow functions and function expressions
+    - the explanations never claim code is "moved to the top"
+  - `apps/web/src/examples/hoisting/hoisting-lesson-page.test.tsx` (4 jsdom tests) renders the real route table:
+    - the page is reachable signed out
+    - it displays the observed results, for example `ReferenceError`, `TypeError` and `"250 ms"`
+    - the re-run button works
+    - no hoisting link appears in the app navigation
+  - Run them with `npx vitest run apps/web/src/examples`. They are also part of `npm run test`.
+- **Viva demonstration:**
+  1. Run `npm run dev` and open `http://localhost:5173/learn/javascript-hoisting`. No sign-in is needed.
+  2. Walk through cards A–D. The right-hand column shows what the browser's JavaScript engine returned or threw just now.
+  3. Point at the shadowing step in card C as proof that `let`/`const` are hoisted but uninitialised.
+  4. Contrast the `ReferenceError` (TDZ) with the `TypeError` from the early `var` call in card D.
+  5. Click "Run the demos again" to show the results come from live execution.
+  6. Optionally run `npx vitest run apps/web/src/examples` to show the assertions pass.
+- **Assessor explanation:**
+  - Hoisting is about when bindings are created and initialised during execution, not about moving text.
+  - Use function declarations when a helper must be callable anywhere in its scope.
+  - Prefer `const`/`let` so use-before-initialisation fails loudly instead of silently producing `undefined` like `var`.
 
 ### 12. Promises vs Callbacks
 

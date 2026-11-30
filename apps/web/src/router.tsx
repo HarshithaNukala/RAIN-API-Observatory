@@ -43,6 +43,13 @@ export const routes: RouteObject[] = [
       },
       // Public status pages: no sign-in, no app shell.
       { path: '/status/:slug', element: <PublicStatusPage /> },
+      // Kalvium learning example, kept out of the app navigation and loaded on demand.
+      {
+        path: '/learn/javascript-hoisting',
+        lazy: async () => ({
+          Component: (await import('@/examples/hoisting/hoisting-lesson-page')).HoistingLessonPage,
+        }),
+      },
       // Reachable signed in or out: the recovery link itself creates the session.
       { path: '/reset-password', element: <ResetPasswordPage /> },
       // Sign-in, email confirmation and password reset all land on "/".
