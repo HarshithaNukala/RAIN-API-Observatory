@@ -70,6 +70,9 @@ export interface MonitorServiceDependencies {
   profiles: ProfileStore;
   secretBox: SecretBox;
   maxMonitorsPerUser: number;
+  getQuotaLimit?: (ownerId: string) => Promise<number>;
+  onMutated?: (ownerId: string) => Promise<void> | void;
+  onCheckQueued?: (ownerId: string, monitorId: string) => Promise<void> | void;
   now?: () => Date;
 }
 
@@ -223,14 +226,17 @@ export function createMonitorService(deps: MonitorServiceDependencies): MonitorS
       // monitors.owner_id references profiles, which is created lazily on first API access.
       await deps.profiles.ensure(ownerId);
       const id = randomUUID();
+      const effectiveLimit = deps.getQuotaLimit
+        ? await deps.getQuotaLimit(ownerId)
+        : deps.maxMonitorsPerUser;
 
-      return repository.transaction(async (tx) => {
+      const created = await repository.transaction(async (tx) => {
         await tx.lockOwner(ownerId);
-        if ((await tx.countByOwner(ownerId)) >= deps.maxMonitorsPerUser) {
+        if ((await tx.countByOwner(ownerId)) >= effectiveLimit) {
           throw new AppError(
             409,
             'MONITOR_LIMIT_REACHED',
-            `You've reached the limit of ${deps.maxMonitorsPerUser} monitors. Delete one to add another.`,
+            `You've reached the limit of ${effectiveLimit} monitors. Delete one to add another.`,
           );
         }
         const row = await tx.insert({
@@ -253,6 +259,8 @@ export function createMonitorService(deps: MonitorServiceDependencies): MonitorS
         await tx.insertHeaders(input.headers.map((h) => ({ monitorId: id, ...sealHeader(id, h) })));
         return toMonitor(row, await tx.listHeaders(ownerId, id), input.requestBody);
       });
+      await deps.onMutated?.(ownerId);
+      return created;
     },
 
     async list(ownerId, query) {
@@ -262,6 +270,9 @@ export function createMonitorService(deps: MonitorServiceDependencies): MonitorS
         status: query.status,
       };
       const after = query.cursor ? decodeCursor(query.cursor) : undefined;
+      const effectiveLimit = deps.getQuotaLimit
+        ? await deps.getQuotaLimit(ownerId)
+        : deps.maxMonitorsPerUser;
       // One read-only snapshot, so the page, the filtered total and the quota always agree.
       const { rows, total, used } = await repository.transaction(
         async (tx) => ({
@@ -280,14 +291,14 @@ export function createMonitorService(deps: MonitorServiceDependencies): MonitorS
             ? encodeCursor({ createdAt: last.createdAt, id: last.id })
             : null,
         total,
-        quota: { used, limit: deps.maxMonitorsPerUser },
+        quota: { used, limit: effectiveLimit },
       };
     },
 
     get: (ownerId, monitorId) => load(repository, ownerId, monitorId),
 
     async update(ownerId, monitorId, patch) {
-      return repository.transaction(async (tx) => {
+      const updated = await repository.transaction(async (tx) => {
         const current = await tx.findById(ownerId, monitorId, { forUpdate: true });
         if (!current) throw monitorNotFound();
 
@@ -369,10 +380,12 @@ export function createMonitorService(deps: MonitorServiceDependencies): MonitorS
           meta: { originChanged, savedConfigurationCleared: clearSaved },
         };
       });
+      await deps.onMutated?.(ownerId);
+      return updated;
     },
 
     async updateHeaders(ownerId, monitorId, update) {
-      return repository.transaction(async (tx) => {
+      const updated = await repository.transaction(async (tx) => {
         // Locking the monitor row serialises concurrent header edits for this monitor.
         const monitor = await tx.findById(ownerId, monitorId, { forUpdate: true });
         if (!monitor) throw monitorNotFound();
@@ -427,14 +440,24 @@ export function createMonitorService(deps: MonitorServiceDependencies): MonitorS
         if (!row) throw monitorNotFound();
         return toMonitor(row, await tx.listHeaders(ownerId, monitorId));
       });
+      await deps.onMutated?.(ownerId);
+      return updated;
     },
 
-    pause: (ownerId, monitorId) => setEnabled(ownerId, monitorId, false),
+    pause: async (ownerId, monitorId) => {
+      const result = await setEnabled(ownerId, monitorId, false);
+      await deps.onMutated?.(ownerId);
+      return result;
+    },
 
-    resume: (ownerId, monitorId) => setEnabled(ownerId, monitorId, true),
+    resume: async (ownerId, monitorId) => {
+      const result = await setEnabled(ownerId, monitorId, true);
+      await deps.onMutated?.(ownerId);
+      return result;
+    },
 
     async requestCheck(ownerId, monitorId) {
-      return repository.transaction(async (tx) => {
+      const queued = await repository.transaction(async (tx) => {
         // The row lock serialises concurrent Check Now clicks for this monitor.
         const row = await tx.findById(ownerId, monitorId, { forUpdate: true });
         if (!row) throw monitorNotFound();
@@ -494,8 +517,10 @@ export function createMonitorService(deps: MonitorServiceDependencies): MonitorS
           manualCheckRequestedAt: at,
           updatedAt: row.updatedAt,
         });
-        return { monitorId, status: 'QUEUED', queuedAt: at.toISOString() };
+        return { monitorId, status: 'QUEUED' as const, queuedAt: at.toISOString() };
       });
+      await deps.onCheckQueued?.(ownerId, monitorId);
+      return queued;
     },
 
     async listChecks(ownerId, monitorId, query) {
@@ -526,6 +551,7 @@ export function createMonitorService(deps: MonitorServiceDependencies): MonitorS
     async remove(ownerId, monitorId) {
       // monitor_headers rows go with it through ON DELETE CASCADE, in the same statement.
       if (!(await repository.delete(ownerId, monitorId))) throw monitorNotFound();
+      await deps.onMutated?.(ownerId);
     },
   };
 }

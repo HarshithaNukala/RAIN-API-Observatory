@@ -1,16 +1,31 @@
+import { hasControlCharacters } from '@rain/shared';
 import { z } from 'zod';
 
-export const emailSchema = z.email('Enter a valid email address');
+// Maximum RFC 5321 email length is 254 characters; trim surrounding spaces without corrupting
+// valid local-parts, lowercase consistently, and reject embedded ASCII control bytes.
+export const emailSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .max(254, 'Email address is too long')
+  .refine((v) => !hasControlCharacters(v), 'Email contains invalid characters')
+  .pipe(z.email('Enter a valid email address'));
 
 // Supabase hashes passwords with bcrypt, which ignores bytes beyond 72.
+// Never trim passwords: leading/trailing spaces can be intentional characters.
 export const newPasswordSchema = z
   .string()
   .min(8, 'Use at least 8 characters')
-  .max(72, 'Use at most 72 characters');
+  .max(72, 'Use at most 72 characters')
+  .refine((v) => !v.includes('\u0000'), 'Password contains invalid characters');
 
 export const loginSchema = z.object({
   email: emailSchema,
-  password: z.string().min(1, 'Enter your password'),
+  password: z
+    .string()
+    .min(1, 'Enter your password')
+    .max(128, 'Password is too long')
+    .refine((v) => !v.includes('\u0000'), 'Password contains invalid characters'),
 });
 
 export const registerSchema = z

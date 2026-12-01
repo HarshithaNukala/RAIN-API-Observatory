@@ -59,12 +59,21 @@ export function validateWorkerSettings(settings: WorkerSettings): string[] {
   return problems;
 }
 
+export interface RecordedCheckEvent {
+  ownerId: string;
+  monitorId: string;
+  monitorName: string;
+  execution: CheckExecution;
+  result: Extract<CompletionResult, { recorded: true }>;
+}
+
 export interface MonitoringWorkerDependencies {
   store: MonitoringStore;
   executor: MonitorExecutor;
   logger: Logger;
   settings?: Partial<WorkerSettings>;
   now?: () => Date;
+  onRecorded?: (event: RecordedCheckEvent) => Promise<void> | void;
 }
 
 export interface StopResult {
@@ -142,6 +151,19 @@ export function createMonitoringWorker(deps: MonitoringWorkerDependencies): Moni
         },
         'check recorded',
       );
+      if (deps.onRecorded) {
+        try {
+          await deps.onRecorded({
+            ownerId: claim.monitor.ownerId,
+            monitorId: claim.monitor.id,
+            monitorName: claim.monitor.name,
+            execution,
+            result,
+          });
+        } catch (hookErr) {
+          log.warn({ error: safeError(hookErr) }, 'onRecorded notification hook failed');
+        }
+      }
     } catch (err) {
       log.error({ error: safeError(err) }, 'check failed unexpectedly; releasing the lease');
       try {

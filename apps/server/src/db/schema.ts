@@ -1,4 +1,5 @@
 import {
+  BILLING_PLANS,
   CHECK_ERROR_MESSAGE_MAX_LENGTH,
   CHECK_FAILURE_REASONS,
   HEADER_LIMITS,
@@ -12,7 +13,10 @@ import {
   NOTIFICATION_EVENT_TYPES,
   NOTIFICATION_LIMITS,
   NOTIFICATION_STATUSES,
+  PAYMENT_PROVIDERS,
+  PAYMENT_STATUSES,
   STATUS_PAGE_LIMITS,
+  SUBSCRIPTION_STATUSES,
   MONITOR_CHECK_OUTCOMES,
   MONITOR_CHECK_SOURCES,
   MONITOR_LIMITS,
@@ -646,6 +650,139 @@ export const statusPageMonitors = pgTable(
 
 export type StatusPageMonitorRow = typeof statusPageMonitors.$inferSelect;
 
+export const SCHEDULED_JOB_STATUSES = ['SUCCEEDED', 'FAILED'] as const;
+
+/** Persistent cron/maintenance jobs coordinated across worker instances by PostgreSQL leases. */
+export const scheduledJobs = pgTable(
+  'scheduled_jobs',
+  {
+    name: varchar('name', { length: 64 }).primaryKey(),
+    cronExpression: varchar('cron_expression', { length: 64 }).notNull(),
+    timezone: varchar('timezone', { length: 64 }).notNull().default('UTC'),
+    enabled: boolean('enabled').notNull().default(true),
+    nextRunAt: timestamp('next_run_at', { withTimezone: true, precision: 3 })
+      .notNull()
+      .defaultNow(),
+    leaseUntil: timestamp('lease_until', { withTimezone: true, precision: 3 }),
+    leaseToken: uuid('lease_token'),
+    lastRunAt: timestamp('last_run_at', { withTimezone: true, precision: 3 }),
+    lastStatus: varchar('last_status', { length: 16 }),
+    lastError: text('last_error'),
+    runCount: integer('run_count').notNull().default(0),
+    updatedAt: timestamp('updated_at', { withTimezone: true, precision: 3 })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (t) => [
+    index('scheduled_jobs_due_idx').on(t.enabled, t.nextRunAt),
+    check(
+      'scheduled_jobs_lease_complete',
+      sql`(${t.leaseUntil} IS NULL) = (${t.leaseToken} IS NULL)`,
+    ),
+    check('scheduled_jobs_run_count_non_negative', sql`${t.runCount} >= 0`),
+    check(
+      'scheduled_jobs_last_status_valid',
+      sql`${t.lastStatus} IS NULL OR ${t.lastStatus} IN (${quotedList(SCHEDULED_JOB_STATUSES)})`,
+    ),
+  ],
+).enableRLS();
+
+export type ScheduledJobRow = typeof scheduledJobs.$inferSelect;
+
+/** Current plan & effective monitor entitlement for a workspace owner (test/sandbox billing). */
+export const billingSubscriptions = pgTable(
+  'billing_subscriptions',
+  {
+    ownerId: uuid('owner_id')
+      .primaryKey()
+      .references(() => profiles.id, { onDelete: 'cascade' }),
+    plan: varchar('plan', { length: 16 }).notNull().default('FREE'),
+    status: varchar('status', { length: 16 }).notNull().default('ACTIVE'),
+    providerCustomerId: varchar('provider_customer_id', { length: 120 }),
+    providerSubscriptionId: varchar('provider_subscription_id', { length: 120 }),
+    updatedAt: timestamp('updated_at', { withTimezone: true, precision: 3 })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (t) => [
+    check('billing_subscriptions_plan_valid', sql`${t.plan} IN (${quotedList(BILLING_PLANS)})`),
+    check(
+      'billing_subscriptions_status_valid',
+      sql`${t.status} IN (${quotedList(SUBSCRIPTION_STATUSES)})`,
+    ),
+  ],
+).enableRLS();
+
+export type BillingSubscriptionRow = typeof billingSubscriptions.$inferSelect;
+
+/** Server-created checkout orders; never trusted from client-side query params alone. */
+export const billingOrders = pgTable(
+  'billing_orders',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id')
+      .notNull()
+      .references(() => profiles.id, { onDelete: 'cascade' }),
+    provider: varchar('provider', { length: 24 }).notNull(),
+    providerSessionId: varchar('provider_session_id', { length: 160 }).notNull(),
+    planTier: varchar('plan_tier', { length: 16 }).notNull(),
+    amountCents: integer('amount_cents').notNull(),
+    currency: varchar('currency', { length: 8 }).notNull().default('usd'),
+    status: varchar('status', { length: 16 }).notNull().default('PENDING'),
+    idempotencyKey: varchar('idempotency_key', { length: 120 }),
+    createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true, precision: 3 })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+    completedAt: timestamp('completed_at', { withTimezone: true, precision: 3 }),
+  },
+  (t) => [
+    uniqueIndex('billing_orders_session_uq').on(t.providerSessionId),
+    uniqueIndex('billing_orders_owner_idempotency_uq')
+      .on(t.ownerId, t.idempotencyKey)
+      .where(sql`${t.idempotencyKey} IS NOT NULL`),
+    index('billing_orders_owner_created_idx').on(t.ownerId, t.createdAt),
+    check(
+      'billing_orders_provider_valid',
+      sql`${t.provider} IN (${quotedList(PAYMENT_PROVIDERS)})`,
+    ),
+    check('billing_orders_plan_valid', sql`${t.planTier} IN (${quotedList(BILLING_PLANS)})`),
+    check('billing_orders_status_valid', sql`${t.status} IN (${quotedList(PAYMENT_STATUSES)})`),
+    check('billing_orders_amount_non_negative', sql`${t.amountCents} >= 0`),
+  ],
+).enableRLS();
+
+export type BillingOrderRow = typeof billingOrders.$inferSelect;
+
+/** Recorded payment webhook deliveries; unique `(provider, provider_event_id)` prevents replays. */
+export const billingWebhookEvents = pgTable(
+  'billing_webhook_events',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    provider: varchar('provider', { length: 24 }).notNull(),
+    providerEventId: varchar('provider_event_id', { length: 160 }).notNull(),
+    eventType: varchar('event_type', { length: 80 }).notNull(),
+    orderId: uuid('order_id').references(() => billingOrders.id, { onDelete: 'set null' }),
+    signatureVerified: boolean('signature_verified').notNull(),
+    payloadHash: varchar('payload_hash', { length: 64 }).notNull(),
+    processedAt: timestamp('processed_at', { withTimezone: true, precision: 3 })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('billing_webhook_events_provider_event_uq').on(t.provider, t.providerEventId),
+    check(
+      'billing_webhook_events_provider_valid',
+      sql`${t.provider} IN (${quotedList(PAYMENT_PROVIDERS)})`,
+    ),
+  ],
+).enableRLS();
+
+export type BillingWebhookEventRow = typeof billingWebhookEvents.$inferSelect;
+
 /* ---------------------------------------------------------------------------------------------- */
 /* Drizzle relational metadata (one-to-one, one-to-many, and many-to-many associations)           */
 /* ---------------------------------------------------------------------------------------------- */
@@ -659,6 +796,11 @@ export const profilesRelations = relations(profiles, ({ one, many }) => ({
   notificationSettings: many(monitorNotificationSettings),
   notificationDeliveries: many(notificationDeliveries),
   statusPages: many(statusPages),
+  billingSubscription: one(billingSubscriptions, {
+    fields: [profiles.id],
+    references: [billingSubscriptions.ownerId],
+  }),
+  billingOrders: many(billingOrders),
 }));
 
 export const monitorsRelations = relations(monitors, ({ one, many }) => ({
@@ -756,5 +898,24 @@ export const statusPageMonitorsRelations = relations(statusPageMonitors, ({ one 
   monitor: one(monitors, {
     fields: [statusPageMonitors.monitorId],
     references: [monitors.id],
+  }),
+}));
+
+export const billingSubscriptionsRelations = relations(billingSubscriptions, ({ one }) => ({
+  owner: one(profiles, {
+    fields: [billingSubscriptions.ownerId],
+    references: [profiles.id],
+  }),
+}));
+
+export const billingOrdersRelations = relations(billingOrders, ({ one, many }) => ({
+  owner: one(profiles, { fields: [billingOrders.ownerId], references: [profiles.id] }),
+  webhookEvents: many(billingWebhookEvents),
+}));
+
+export const billingWebhookEventsRelations = relations(billingWebhookEvents, ({ one }) => ({
+  order: one(billingOrders, {
+    fields: [billingWebhookEvents.orderId],
+    references: [billingOrders.id],
   }),
 }));

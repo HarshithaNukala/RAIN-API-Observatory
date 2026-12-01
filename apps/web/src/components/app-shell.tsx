@@ -3,16 +3,19 @@ import {
   BarChart3,
   Bell,
   ChevronDown,
+  CreditCard,
   Layers,
   LayoutGrid,
   LogOut,
   Menu,
+  Radio,
   TriangleAlert,
 } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
-import { NavLink, Outlet, ScrollRestoration, useLocation } from 'react-router';
+import { Link, NavLink, Outlet, ScrollRestoration, useLocation } from 'react-router';
 import { toast } from 'sonner';
 import { useAuth } from '@/auth/auth-context';
+import { useRealtimeUpdates, type RealtimeStatus } from '@/features/realtime/use-realtime';
 import { cn } from '@/lib/utils';
 import { Brand } from './brand';
 import { Waves } from './decor';
@@ -126,6 +129,12 @@ function ProfileMenu() {
           </span>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
+        <DropdownMenuItem asChild>
+          <Link to="/app/billing">
+            <CreditCard aria-hidden />
+            Plan &amp; Billing
+          </Link>
+        </DropdownMenuItem>
         <DropdownMenuItem
           disabled={signingOut}
           onSelect={(event) => {
@@ -161,9 +170,28 @@ function usePageEnterAnimation() {
   return ref;
 }
 
+function RealtimeBadge({ status }: { status: RealtimeStatus }) {
+  if (status === 'offline') return null;
+  return (
+    <span
+      className={cn(
+        'hidden items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium sm:inline-flex',
+        status === 'connected'
+          ? 'border-status-healthy/30 bg-status-healthy/10 text-status-healthy-fg'
+          : 'border-border bg-muted/60 text-muted-foreground',
+      )}
+      aria-label={`Live stream: ${status}`}
+    >
+      <Radio className={cn('size-3', status === 'connected' && 'animate-pulse')} aria-hidden />
+      {status === 'connected' ? 'Live' : status === 'reconnecting' ? 'Reconnecting' : 'Connecting'}
+    </span>
+  );
+}
+
 export function AppShell() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const pageRef = usePageEnterAnimation();
+  const { status: realtimeStatus } = useRealtimeUpdates();
 
   return (
     <div className="flex min-h-screen">
@@ -207,7 +235,8 @@ export function AppShell() {
             </SheetContent>
           </Dialog>
           <Brand className="lg:hidden" />
-          <div className="ml-auto">
+          <div className="ml-auto flex items-center gap-2">
+            <RealtimeBadge status={realtimeStatus} />
             <ProfileMenu />
           </div>
         </header>

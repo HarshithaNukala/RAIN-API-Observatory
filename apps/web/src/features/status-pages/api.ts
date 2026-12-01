@@ -4,6 +4,7 @@ import {
   StatusPageSchema,
   type AddStatusPageMonitor,
   type CreateStatusPageInput,
+  type PublicStatusPage,
   type StatusPage,
   type UpdateStatusPageInput,
 } from '@rain/shared';
@@ -51,6 +52,15 @@ export function useStatusPagePreview(id: string) {
   });
 }
 
+function readSsrInitialData(slug: string): PublicStatusPage | undefined {
+  if (typeof window === 'undefined') return undefined;
+  const raw = (window as { __RAIN_SSR_DATA__?: { slug?: unknown; page?: unknown } })
+    .__RAIN_SSR_DATA__;
+  if (!raw || raw.slug !== slug) return undefined;
+  const parsed = PublicStatusPageSchema.safeParse(raw.page);
+  return parsed.success ? parsed.data : undefined;
+}
+
 /** No authentication is needed; the client simply sends none when signed out. */
 export function usePublicStatusPage(slug: string) {
   const { api } = useAuth();
@@ -58,6 +68,7 @@ export function usePublicStatusPage(slug: string) {
     queryKey: statusPageKeys.public(slug),
     queryFn: () =>
       api.get(`/api/v1/public/status-pages/${encodeURIComponent(slug)}`, PublicStatusPageSchema),
+    initialData: () => readSsrInitialData(slug),
     refetchInterval: PUBLIC_REFRESH_MS,
     retry: false,
   });

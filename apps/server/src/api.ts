@@ -20,6 +20,12 @@ import { createIncidentService } from './incidents/incident-service.js';
 import { connectAiMongo, createAiAnalysisRepository } from './ai/ai-analysis-repository.js';
 import { createAiAnalysisService } from './ai/ai-analysis-service.js';
 import { createGeminiClient } from './ai/gemini-client.js';
+import { createBillingRepository } from './billing/billing-repository.js';
+import { createBillingService } from './billing/billing-service.js';
+import { createPaymentGateway } from './billing/payment-gateway.js';
+import { NOOP_CACHE, createRedisCache } from './cache/redis-cache.js';
+import { createRealtimeHub, type RealtimePublisher } from './realtime/ws-hub.js';
+import { loadBuiltWebSsrAssets } from './ssr/status-page-ssr.js';
 import { safeError } from './safe-error.js';
 
 loadDotEnv();
@@ -65,34 +71,100 @@ const geminiClient = config.ai.gemini
   ? createGeminiClient({ apiKey: config.ai.gemini.apiKey, model: config.ai.gemini.model })
   : null;
 
+const cache = config.cache.redisUrl
+  ? createRedisCache({ redisUrl: config.cache.redisUrl, logger })
+  : NOOP_CACHE;
+
+const verifyAccessToken = createTokenVerifier({
+  issuer: config.auth.issuer,
+  audience: config.auth.audience,
+  jwks,
+  legacyHs256Secret: config.auth.legacyHs256Secret,
+});
+
+const realtimeHub = createRealtimeHub({
+  verifyAccessToken,
+  logger: logger.child({ component: 'realtime' }),
+  redisUrl: config.cache.redisUrl,
+});
+
+const realtimePublisher: RealtimePublisher = {
+  async publish(ownerId, event) {
+    realtimeHub.emitToUser(ownerId, event);
+  },
+  async close() {},
+};
+
+const analyticsService = createAnalyticsService({
+  repository: createAnalyticsRepository(database.db),
+  cache,
+  cacheTtlSeconds: config.cache.analyticsTtlSeconds,
+});
+
+const billingService = createBillingService({
+  repository: createBillingRepository(database.db),
+  profiles,
+  gateway: createPaymentGateway({
+    provider: config.billing.provider,
+    secretKey: config.billing.secretKey,
+    webhookSecret: config.billing.webhookSecret,
+  }),
+  baseMonitorLimit: config.maxMonitorsPerUser,
+  realtime: realtimePublisher,
+});
+
 const app = createApp({
   logger,
   corsOrigins: config.corsOrigins,
   trustProxy: config.trustProxy,
-  verifyAccessToken: createTokenVerifier({
-    issuer: config.auth.issuer,
-    audience: config.auth.audience,
-    jwks,
-    legacyHs256Secret: config.auth.legacyHs256Secret,
-  }),
+  verifyAccessToken,
   profiles,
   monitors: createMonitorService({
     repository: createMonitorRepository(database.db),
     profiles,
     secretBox,
     maxMonitorsPerUser: config.maxMonitorsPerUser,
+    getQuotaLimit: (ownerId) =>
+      billingService.resolveMonitorLimit(ownerId, config.maxMonitorsPerUser),
+    onMutated: (ownerId) => analyticsService.invalidateOwner(ownerId),
+    onCheckQueued: (ownerId, monitorId) => {
+      realtimeHub.emitToUser(ownerId, {
+        type: 'monitor.manual_check_queued',
+        timestamp: new Date().toISOString(),
+        payload: { monitorId },
+      });
+    },
   }),
-  incidents: createIncidentService({ repository: incidentRepository }),
+  incidents: createIncidentService({
+    repository: incidentRepository,
+    onMutated: async (ownerId, incident) => {
+      await analyticsService.invalidateOwner(ownerId);
+      realtimeHub.emitToUser(ownerId, {
+        type: 'incident.updated',
+        timestamp: new Date().toISOString(),
+        payload: {
+          incidentId: incident.id,
+          monitorId: incident.monitor.id,
+          status: incident.status,
+          severity: incident.severity,
+        },
+      });
+    },
+  }),
   aiAnalyses: createAiAnalysisService({
     incidentRepository,
     aiRepository: mongo ? createAiAnalysisRepository(mongo.connection) : null,
     geminiClient,
   }),
-  analytics: createAnalyticsService({ repository: createAnalyticsRepository(database.db) }),
+  analytics: analyticsService,
   statusPages: createStatusPageService({
     repository: createStatusPageRepository(database.db),
     profiles,
+    cache,
   }),
+  billing: billingService,
+  enableSsr: true,
+  ssrOptions: await loadBuiltWebSsrAssets(),
   notifications: createNotificationService({
     repository: createNotificationRepository(database.db),
     secretBox,
@@ -125,6 +197,7 @@ const server = app.listen(config.port, (err?: Error) => {
     'api listening',
   );
 });
+realtimeHub.attach(server);
 
 let shuttingDown = false;
 function shutdown(signal: NodeJS.Signals): void {
@@ -136,13 +209,19 @@ function shutdown(signal: NodeJS.Signals): void {
     process.exit(1);
   }, 10_000);
   force.unref();
-  server.close(() => {
-    void Promise.allSettled([database.close(), mongo?.close() ?? Promise.resolve()]).finally(() => {
-      logger.info('api stopped');
-      clearTimeout(force);
+  void realtimeHub.close().finally(() => {
+    server.close(() => {
+      void Promise.allSettled([
+        database.close(),
+        cache.close(),
+        mongo?.close() ?? Promise.resolve(),
+      ]).finally(() => {
+        logger.info('api stopped');
+        clearTimeout(force);
+      });
     });
+    server.closeIdleConnections();
   });
-  server.closeIdleConnections();
 }
 
 process.on('SIGTERM', shutdown);

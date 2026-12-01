@@ -35,6 +35,7 @@ export interface IncidentService {
 
 export interface IncidentServiceDependencies {
   repository: IncidentRepository;
+  onMutated?: (ownerId: string, incident: Incident) => Promise<void> | void;
   now?: () => Date;
 }
 
@@ -169,7 +170,7 @@ export function createIncidentService(deps: IncidentServiceDependencies): Incide
     },
 
     async acknowledge(ownerId, incidentId) {
-      return repository.transaction(async (tx) => {
+      const acknowledged = await repository.transaction(async (tx) => {
         // The row lock serialises this with concurrent acknowledgements and with the worker
         // resolving the incident, so the status check below can't go stale.
         const found = await tx.findById(ownerId, incidentId, { forUpdate: true });
@@ -205,10 +206,12 @@ export function createIncidentService(deps: IncidentServiceDependencies): Incide
         });
         return toIncident({ incident: updated, monitor: found.monitor });
       });
+      await deps.onMutated?.(ownerId, acknowledged);
+      return acknowledged;
     },
 
     async update(ownerId, incidentId, patch) {
-      return repository.transaction(async (tx) => {
+      const updatedResult = await repository.transaction(async (tx) => {
         const found = await tx.findById(ownerId, incidentId, { forUpdate: true });
         if (!found) throw incidentNotFound();
         const { incident } = found;
@@ -221,7 +224,8 @@ export function createIncidentService(deps: IncidentServiceDependencies): Incide
           ...(patch.severity !== undefined &&
             patch.severity !== incident.severity && { severity: patch.severity }),
         };
-        if (Object.keys(changes).length === 0) return toIncident(found);
+        if (Object.keys(changes).length === 0)
+          return { changed: false as const, dto: toIncident(found) };
 
         const updated = await tx.update(ownerId, incidentId, changes);
         if (!updated) throw incidentNotFound();
@@ -232,8 +236,13 @@ export function createIncidentService(deps: IncidentServiceDependencies): Incide
           occurredAt: now(),
           description: describeChanges(incident, changes),
         });
-        return toIncident({ incident: updated, monitor: found.monitor });
+        return {
+          changed: true as const,
+          dto: toIncident({ incident: updated, monitor: found.monitor }),
+        };
       });
+      if (updatedResult.changed) await deps.onMutated?.(ownerId, updatedResult.dto);
+      return updatedResult.dto;
     },
   };
 }

@@ -6,6 +6,7 @@ export function stubAnalyticsService(overrides: Partial<AnalyticsService> = {}):
     overview: () => Promise.reject(new Error('Unexpected call to AnalyticsService.overview')),
     monitorMetrics: () =>
       Promise.reject(new Error('Unexpected call to AnalyticsService.monitorMetrics')),
+    invalidateOwner: async () => {},
     ...overrides,
   };
 }

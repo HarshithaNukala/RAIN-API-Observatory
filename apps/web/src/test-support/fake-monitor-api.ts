@@ -9,12 +9,15 @@ import {
   AI_ANALYSIS_PROMPT_VERSION,
   AddStatusPageMonitorSchema,
   AiAnalysisListQuerySchema,
+  BILLING_PLAN_CATALOG,
+  CreateCheckoutSchema,
   CreateStatusPageSchema,
   GenerateAiAnalysisSchema,
   ReorderStatusPageMonitorsSchema,
   UpdateAiAnalysisSchema,
   UpdateStatusPageMonitorSchema,
   UpdateStatusPageSchema,
+  VerifyCheckoutSchema,
   CreateMonitorSchema,
   NotificationListQuerySchema,
   UpdateNotificationSettingsSchema,
@@ -34,6 +37,8 @@ import {
   type AnalyticsOverview,
   type AnalyticsRange,
   type ApiFieldIssue,
+  type BillingOrder,
+  type BillingPlan,
   type MonitorMetrics,
   type PublicStatusPage,
   type StatusPage,
@@ -157,6 +162,8 @@ export interface FakeMonitorApi {
 export function createFakeMonitorApi(options: { quotaLimit?: number } = {}): FakeMonitorApi {
   const monitors = new Map<string, StoredMonitor>();
   const checks = new Map<string, MonitorCheck[]>();
+  let billingPlan: BillingPlan = 'FREE';
+  const billingOrders: BillingOrder[] = [];
   const requests: FakeRequest[] = [];
   const overrides: Array<{ method: string; path: RegExp; response: Override }> = [];
   let clock = Date.parse('2026-11-17T09:00:00.000Z');
@@ -838,8 +845,71 @@ export function createFakeMonitorApi(options: { quotaLimit?: number } = {}): Fak
     return undefined;
   }
 
+  function handleBilling(method: string, url: URL, body: unknown): Response | undefined {
+    const path = url.pathname;
+    const summaryData = () => ({
+      plan: billingPlan,
+      subscriptionStatus: 'ACTIVE' as const,
+      monitorLimit:
+        billingPlan === 'PRO'
+          ? Math.max(fake.quotaLimit, BILLING_PLAN_CATALOG.PRO.monitorLimit)
+          : fake.quotaLimit,
+      sandboxMode: true as const,
+      provider: 'SANDBOX' as const,
+      orders: [...billingOrders],
+    });
+    if (path === '/api/v1/billing/summary' && method === 'GET') {
+      return json(200, { data: summaryData() });
+    }
+    if (path === '/api/v1/billing/checkout' && method === 'POST') {
+      const parsed = CreateCheckoutSchema.safeParse(body ?? {});
+      if (!parsed.success) return validationError(parsed.error);
+      const now = tick();
+      const order: BillingOrder = {
+        id: `00000000-0000-4000-9500-${String(++sequence).padStart(12, '0')}`,
+        planTier: parsed.data.plan,
+        provider: 'SANDBOX',
+        providerSessionId: `sbx_sess_${String(sequence).padStart(8, '0')}`,
+        amountCents: BILLING_PLAN_CATALOG[parsed.data.plan].priceCents,
+        currency: 'usd',
+        status: 'PENDING',
+        createdAt: now,
+        updatedAt: now,
+        completedAt: null,
+      };
+      billingOrders.unshift(order);
+      return json(201, {
+        data: { order, clientSecretToken: 'sandbox-client-secret-token-12345', checkoutUrl: null },
+      });
+    }
+    if (path === '/api/v1/billing/verify' && method === 'POST') {
+      const parsed = VerifyCheckoutSchema.safeParse(body);
+      if (!parsed.success) return validationError(parsed.error);
+      const order = billingOrders.find(
+        (o) =>
+          o.id === parsed.data.orderId && o.providerSessionId === parsed.data.providerSessionId,
+      );
+      if (!order) return error(404, 'PAYMENT_NOT_FOUND', 'Payment order not found');
+      const outcome = parsed.data.simulatedOutcome ?? 'PENDING';
+      const now = tick();
+      order.status = outcome;
+      order.updatedAt = now;
+      order.completedAt = outcome === 'PENDING' ? null : now;
+      if (outcome === 'SUCCEEDED') {
+        billingPlan = order.planTier;
+        fake.quotaLimit = Math.max(fake.quotaLimit, BILLING_PLAN_CATALOG.PRO.monitorLimit);
+      }
+      return json(200, { data: { order, summary: summaryData() } });
+    }
+    return undefined;
+  }
+
   async function handle(method: string, url: URL, body: unknown): Promise<Response> {
     const path = url.pathname;
+    if (path.startsWith('/api/v1/billing')) {
+      const response = handleBilling(method, url, body);
+      if (response) return response;
+    }
     if (path.startsWith('/api/v1/status-pages') || path.startsWith('/api/v1/public/')) {
       const response = handleStatusPages(method, url, body);
       if (response) return response;

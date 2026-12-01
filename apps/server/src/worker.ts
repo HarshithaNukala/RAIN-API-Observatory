@@ -1,3 +1,4 @@
+import { NOOP_CACHE, createRedisCache } from './cache/redis-cache.js';
 import { ConfigError, loadWorkerConfig, type WorkerConfig } from './config.js';
 import { createSecretBox } from './crypto/secret-box.js';
 import { createDatabase } from './db/client.js';
@@ -5,11 +6,17 @@ import { loadDotEnv } from './env-file.js';
 import { createLogger } from './logger.js';
 import { createMonitorExecutor, createProductionTransport } from './monitoring/executor.js';
 import { createMonitoringStore } from './monitoring/monitoring-store.js';
+import {
+  createPgScheduledJobStore,
+  createScheduledJobRunner,
+  pruneExpiredMonitorChecks,
+} from './monitoring/scheduled-jobs.js';
 import { createMonitoringWorker } from './monitoring/worker-engine.js';
 import { createDispatchStore } from './notifications/dispatch-store.js';
 import { UNCONFIGURED_EMAIL_PROVIDER, createResendProvider } from './notifications/email.js';
 import { createNotificationDispatcher } from './notifications/notification-dispatcher.js';
 import { createWebhookSender } from './notifications/webhook-sender.js';
+import { createRealtimeBridge } from './realtime/ws-hub.js';
 
 /**
  * The monitoring worker process, separate from the API. Any number of instances can run against
@@ -47,12 +54,74 @@ const dispatcher = transport.dispatcher;
 const database = createDatabase(config.databaseUrl, {
   maxConnections: config.worker.dbMaxConnections,
 });
+const cache = config.redisUrl
+  ? createRedisCache({ redisUrl: config.redisUrl, logger: logger.child({ component: 'cache' }) })
+  : NOOP_CACHE;
+const realtimePublisher = createRealtimeBridge({
+  redisUrl: config.redisUrl,
+  logger: logger.child({ component: 'realtime' }),
+});
+
 const secretBox = createSecretBox(config.encryption);
 const worker = createMonitoringWorker({
   store: createMonitoringStore(database.db),
   executor: createMonitorExecutor({ transport, secretBox }),
   logger,
   settings: config.worker,
+  onRecorded: async ({ ownerId, monitorId, monitorName, execution, result }) => {
+    const ts = new Date().toISOString();
+    await Promise.allSettled([
+      cache.enabled ? cache.incr(`rain:v1:analytics:ver:${ownerId}`, 86_400) : Promise.resolve(),
+      realtimePublisher.publish(ownerId, {
+        type: 'monitor.check_recorded',
+        timestamp: ts,
+        payload: {
+          monitorId,
+          monitorName,
+          outcome: execution.result.outcome,
+          status: result.status,
+          latencyMs: execution.result.latencyMs,
+          statusCode: execution.result.statusCode,
+        },
+      }),
+      result.statusChanged
+        ? realtimePublisher.publish(ownerId, {
+            type: 'monitor.status_changed',
+            timestamp: ts,
+            payload: { monitorId, monitorName, status: result.status },
+          })
+        : Promise.resolve(),
+      result.incident
+        ? realtimePublisher.publish(ownerId, {
+            type: result.incident.action === 'OPENED' ? 'incident.opened' : 'incident.resolved',
+            timestamp: ts,
+            payload: {
+              incidentId: result.incident.incidentId,
+              monitorId,
+              monitorName,
+              ...(result.incident.action === 'OPENED'
+                ? { severity: 'HIGH' as const, title: `${monitorName} outage detected` }
+                : {}),
+            } as never,
+          })
+        : Promise.resolve(),
+    ]);
+  },
+});
+
+const scheduledRunner = createScheduledJobRunner({
+  store: createPgScheduledJobStore(database.db),
+  logger: logger.child({ component: 'cron' }),
+  jobs: [
+    {
+      name: 'prune_expired_monitor_checks',
+      cronExpression: config.scheduledJobs.checkRetentionCron,
+      timezone: config.scheduledJobs.timezone,
+      enabled: config.scheduledJobs.enabled,
+      run: async ({ now }) =>
+        pruneExpiredMonitorChecks(database.db, config.scheduledJobs.checkRetentionDays, now),
+    },
+  ],
 });
 
 // Notifications run in the same process but on their own loop and concurrency, so slow
@@ -76,6 +145,9 @@ if (!config.email.resend) {
 
 worker.start();
 notifications.start();
+void scheduledRunner.start().catch((err) => {
+  logger.warn({ err: { message: (err as Error).message } }, 'scheduled job runner failed to start');
+});
 logger.info({ env: config.env, pid: process.pid }, 'worker started');
 
 let stopping = false;
@@ -89,6 +161,7 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
   const [checks, deliveries] = await Promise.all([
     worker.stop(config.worker.shutdownGraceMs),
     notifications.stop(config.worker.shutdownGraceMs),
+    scheduledRunner.stop(),
   ]);
   const drained = checks.drained && deliveries.drained;
   if (!drained) {
@@ -99,6 +172,7 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
     );
   }
   try {
+    await Promise.allSettled([cache.close(), realtimePublisher.close()]);
     await database.close();
     await dispatcher.close();
   } catch (err) {

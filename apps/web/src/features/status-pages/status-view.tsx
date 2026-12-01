@@ -115,7 +115,11 @@ function ServiceRow({ service }: { service: PublicService }) {
         ) : service.lastCheckedAt ? (
           <>
             Last checked{' '}
-            <time dateTime={service.lastCheckedAt} title={formatDateTime(service.lastCheckedAt)}>
+            <time
+              dateTime={service.lastCheckedAt}
+              title={formatDateTime(service.lastCheckedAt)}
+              suppressHydrationWarning
+            >
               {formatRelative(service.lastCheckedAt)}
             </time>
           </>
@@ -227,11 +231,16 @@ export function StatusPageView({ page, banner }: { page: PublicStatusPage; banne
                 </div>
                 <p className="mt-2 text-sm">{i.summary}</p>
                 <p className="mt-2 text-xs text-muted-foreground">
-                  Started <time dateTime={i.startedAt}>{formatDateTime(i.startedAt)}</time>
+                  Started{' '}
+                  <time dateTime={i.startedAt} suppressHydrationWarning>
+                    {formatDateTime(i.startedAt)}
+                  </time>
                   {i.resolvedAt && (
                     <>
                       {' · '}Resolved{' '}
-                      <time dateTime={i.resolvedAt}>{formatDateTime(i.resolvedAt)}</time>
+                      <time dateTime={i.resolvedAt} suppressHydrationWarning>
+                        {formatDateTime(i.resolvedAt)}
+                      </time>
                     </>
                   )}
                 </p>
@@ -242,8 +251,11 @@ export function StatusPageView({ page, banner }: { page: PublicStatusPage; banne
       </section>
 
       <footer className="border-t border-border pt-4 text-xs text-muted-foreground">
-        Last updated <time dateTime={page.generatedAt}>{formatDateTime(page.generatedAt)}</time> ·
-        Powered by RAIN API Observatory
+        Last updated{' '}
+        <time dateTime={page.generatedAt} suppressHydrationWarning>
+          {formatDateTime(page.generatedAt)}
+        </time>{' '}
+        · Powered by RAIN API Observatory
       </footer>
     </div>
   );

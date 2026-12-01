@@ -37,4 +37,27 @@ describe('validateForm', () => {
     );
     expect(errors?.password).toMatch(/at least 8/);
   });
+
+  it('normalizes email case/surrounding spaces while preserving passwords and rejecting null bytes', () => {
+    expect(
+      validateForm(loginSchema, form({ email: '  User@Example.COM ', password: ' p@ss ' })),
+    ).toEqual({
+      data: { email: 'user@example.com', password: ' p@ss ' },
+    });
+
+    const nul = validateForm(
+      loginSchema,
+      form({ email: 'user\u0000@example.com', password: 'secret' }),
+    );
+    expect(nul.errors?.email).toBeTruthy();
+
+    const oversized = validateForm(
+      loginSchema,
+      form({ email: `${'a'.repeat(250)}@b.co`, password: 'secret' }),
+    );
+    expect(oversized.errors?.email).toMatch(/too long/i);
+
+    const sqliEmail = validateForm(loginSchema, form({ email: "' OR 1=1 --", password: 'secret' }));
+    expect(sqliEmail.errors?.email).toBe('Enter a valid email address');
+  });
 });

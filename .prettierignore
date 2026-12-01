@@ -1,5 +1,6 @@
 node_modules
 dist
+dist-server
 coverage
 package-lock.json
 apps/server/drizzle/meta

@@ -9,6 +9,7 @@ import {
   NotificationsPage,
 } from '@/features/notifications/notifications-page';
 import { AnalyticsPage } from '@/features/analytics/analytics-page';
+import { BillingPage } from '@/features/billing/billing-page';
 import { IncidentDetailPage } from '@/features/incidents/incident-detail-page';
 import { IncidentsPage } from '@/features/incidents/incidents-page';
 import { Navigate, createBrowserRouter, type RouteObject } from 'react-router';
@@ -70,6 +71,7 @@ export const routes: RouteObject[] = [
               { path: 'analytics', element: <AnalyticsPage /> },
               { path: 'notifications', element: <NotificationsPage /> },
               { path: 'status-pages', element: <StatusPagesPage /> },
+              { path: 'billing', element: <BillingPage /> },
               { path: 'status-pages/:statusPageId', element: <StatusPageEditorPage /> },
               { path: 'status-pages/:statusPageId/preview', element: <StatusPagePreviewPage /> },
               { path: 'notifications/:notificationId', element: <NotificationDetailPage /> },

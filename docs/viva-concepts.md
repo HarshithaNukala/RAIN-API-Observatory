@@ -1,120 +1,94 @@
-# RAIN API Observatory — Viva Reference (3 Core Concepts)
+# RAIN API Observatory — Viva Reference Guide
 
-Quick-reference guide for the three Viva assessment concepts integrated into RAIN API Observatory.
-For the full 17-concept audit, see [kalvium-concept-mapping.md](kalvium-concept-mapping.md).
-
----
-
-## 1. LLM API Integration
-
-### What it is
-
-Server-side integration with an external Large Language Model (**Google Gemini** `generateContent` REST API) to analyze API outages and generate structured troubleshooting hypotheses grounded in real monitoring telemetry.
-
-### Where it is implemented & relevant files
-
-- **Provider adapter (modular interface):** [`apps/server/src/ai/gemini-client.ts`](../apps/server/src/ai/gemini-client.ts) (`createGeminiClient`, `IncidentLlmProvider`)
-- **Versioned prompt builder & redaction:** [`apps/server/src/ai/prompt-builder.ts`](../apps/server/src/ai/prompt-builder.ts) (`AI_ANALYSIS_PROMPT_VERSION = 'incident-analysis-v1'`, `buildIncidentAnalysisPrompt`, `sanitizePromptText`)
-- **Service orchestration:** [`apps/server/src/ai/ai-analysis-service.ts`](../apps/server/src/ai/ai-analysis-service.ts) (`createAiAnalysisService`)
-- **Express routes & rate limiters:** [`apps/server/src/ai/ai-analysis-routes.ts`](../apps/server/src/ai/ai-analysis-routes.ts) (`GET/POST /api/v1/incidents/:incidentId/ai-analyses`, `PATCH/DELETE .../:analysisId`)
-- **Shared Zod contract:** [`packages/shared/src/ai-analysis.ts`](../packages/shared/src/ai-analysis.ts) (`AiStructuredAnalysisSchema`)
-- **Frontend integration:** [`apps/web/src/features/incidents/ai-analysis-api.ts`](../apps/web/src/features/incidents/ai-analysis-api.ts) & [`incident-ai-panel.tsx`](../apps/web/src/features/incidents/incident-ai-panel.tsx) inside `IncidentDetailPage`
-- **Tests:** [`apps/server/src/ai/ai-analysis.test.ts`](../apps/server/src/ai/ai-analysis.test.ts), [`ai-analysis-routes.test.ts`](../apps/server/src/ai/ai-analysis-routes.test.ts), [`apps/web/src/features/incidents/incidents.test.tsx`](../apps/web/src/features/incidents/incidents.test.tsx)
-
-### How it works
-
-1. On an incident detail screen (`/app/incidents/:incidentId`), the user clicks **Generate AI Analysis** (optionally adding a focus question).
-2. Express authenticates the Supabase JWT (`requireAuth`) and enforces per-IP + per-user rate limits (`createAiRateLimiters`).
-3. PostgreSQL retrieves owner-scoped incident, monitor, and recent check telemetry via SQL JOINs (`findAnalysisContext` in `incident-repository.ts`) without selecting `monitor_headers` or encrypted `request_body_*` columns.
-4. `buildIncidentAnalysisPrompt` strips URL query strings (`sanitizeUrlForLog`) and credential patterns (`sanitizePromptText`).
-5. `createGeminiClient` calls Gemini over HTTPS using `x-goog-api-key` (server-only env var `GEMINI_API_KEY`), `AbortController` timeout (20 s), and `responseMimeType: 'application/json'` + `responseSchema`.
-6. The JSON response is validated against `AiStructuredAnalysisSchema` (Zod); invalid/empty/timed-out responses fail safely with `502 AI_PROVIDER_ERROR`. Valid analyses are stored and rendered without modifying monitor health or incident state.
-
-### Why it was implemented this way
-
-- Keeps `GEMINI_API_KEY` exclusively on the backend and prevents credential leakage.
-- Decouples the service from Gemini via the `IncidentLlmProvider` interface so another LLM provider can replace it cleanly.
-- Fails gracefully (`503 AI_NOT_CONFIGURED` / UI unavailable banner) when `GEMINI_API_KEY` or `MONGODB_URI` is absent.
-
-### How to demonstrate it
-
-- Open any incident page (`/app/incidents/:incidentId`), show the **AI Incident Analysis** panel (loading, success, error, unavailable states), or run `npx vitest run apps/server/src/ai apps/web/src/features/incidents/incidents.test.tsx`.
-
-### Viva explanation
-
-> "RAIN integrates Google Gemini strictly on the Express backend behind JWT authentication and per-user rate limits. Before sending telemetry, PostgreSQL JOINs gather only safe incident and check metrics while stripping URL query strings and headers. Gemini returns structured JSON constrained by a schema, which Zod validates before returning advisory root-cause hypotheses to the incident UI."
+Quick-reference guide covering the core Viva concepts and the 10 full-stack engineering concepts integrated into RAIN API Observatory. For the earlier 17-concept mapping, see [kalvium-concept-mapping.md](kalvium-concept-mapping.md).
 
 ---
 
-## 2. JavaScript — Hoisting
+## Core Foundation Concepts
 
-### What it is
-
-JavaScript's scoping rule where variable and function declarations are registered when entering a scope, before line-by-line execution begins—determining what happens if a binding is accessed above its declaration line.
-
-### Where it is implemented & relevant files
-
-- **Interactive frontend page (lazy-loaded route `/learn/javascript-hoisting`):**
-  - [`apps/web/src/examples/hoisting/hoisting-demos.ts`](../apps/web/src/examples/hoisting/hoisting-demos.ts) (`runFunctionDeclarationDemo`, `runVarDemo`, `runTemporalDeadZoneDemo`, `runFunctionExpressionDemo`)
-  - [`apps/web/src/examples/hoisting/hoisting-lesson-page.tsx`](../apps/web/src/examples/hoisting/hoisting-lesson-page.tsx) (`HoistingLessonPage`)
-  - [`apps/web/src/router.tsx`](../apps/web/src/router.tsx)
-- **Backend executable module:** [`apps/server/src/examples/js-fundamentals.ts`](../apps/server/src/examples/js-fundamentals.ts) (`demonstrateFunctionHoisting`)
-- **Tests:** [`hoisting-demos.test.ts`](../apps/web/src/examples/hoisting/hoisting-demos.test.ts) (18 tests), [`hoisting-lesson-page.test.tsx`](../apps/web/src/examples/hoisting/hoisting-lesson-page.test.tsx) (4 tests), [`js-fundamentals.test.ts`](../apps/server/src/examples/js-fundamentals.test.ts)
-
-### How it works
-
-- **Function declarations:** Bound and initialized with the complete function object at scope entry, so `formatLatencyLabel(250)` succeeds above its declaration (`"250 ms"`).
-- **`var`:** Function-scoped and initialized to `undefined` at entry; reading early returns `undefined` instead of throwing, and block scope is ignored.
-- **`let` / `const`:** Block-scoped and hoisted into the **Temporal Dead Zone (TDZ)** uninitialized until their line executes; early reads throw `ReferenceError` (proven also by inner-block shadowing not falling back to an outer `const`).
-- **Function expressions / arrow functions:** Only the variable binding hoists—`const`/`let` throws `ReferenceError` in the TDZ while `var` is `undefined` and throws `TypeError` when called early.
-- `observe()` wraps each step in `try/catch` so TDZ and `TypeError` demonstrations never crash the app.
-
-### Why it was implemented this way
-
-- Isolated from RAIN's production monitoring logic (and excluded from main navigation + code-split via React Router `lazy`) so RAIN production code stays strict (`no-var`, `let`/`const` only) while offering live, interactive browser verification.
-
-### How to demonstrate it
-
-- Start `npm run dev` and visit `http://localhost:5173/learn/javascript-hoisting` (no sign-in required), click **Run the demos again**, or run `npx vitest run apps/web/src/examples apps/server/src/examples`.
-
-### Viva explanation
-
-> "JavaScript hoisting is the behavior where declarations are processed before code execution within their scope. Function declarations can be called before their definition. Variables declared with `var` are hoisted and initialized with `undefined`, while `let` and `const` are hoisted but remain in the Temporal Dead Zone until initialized."
+1. **LLM API Integration:** Backend-only Google Gemini adapter ([`gemini-client.ts`](../apps/server/src/ai/gemini-client.ts), `IncidentLlmProvider`) behind JWT auth & per-user rate limiters, with PII/header redaction ([`prompt-builder.ts`](../apps/server/src/ai/prompt-builder.ts)) and Zod structured output validation (`AiStructuredAnalysisSchema`).
+2. **JavaScript — Hoisting:** Isolated interactive page at `/learn/javascript-hoisting` ([`hoisting-demos.ts`](../apps/web/src/examples/hoisting/hoisting-demos.ts), [`hoisting-lesson-page.tsx`](../apps/web/src/examples/hoisting/hoisting-lesson-page.tsx)) and backend examples ([`js-fundamentals.ts`](../apps/server/src/examples/js-fundamentals.ts)) contrasting function declarations, `var` (`undefined`), `let`/`const` Temporal Dead Zone (`ReferenceError`), and `var` function expressions (`TypeError`).
+3. **Relational Schema Modeling (PostgreSQL & Drizzle ORM):** Complete normalized PostgreSQL schema with typed `relations(...)` across 15 tables, cascading FKs, partial unique indexes, CHECK constraints, RLS, and migrations `0000`–`0008` ([`schema.ts`](../apps/server/src/db/schema.ts), [`schema.test.ts`](../apps/server/src/db/schema.test.ts)).
 
 ---
 
-## 3. Schema Modeling (PostgreSQL & Drizzle ORM)
+## Extended Engineering Concepts (10 Production Integrations)
 
-### What it is
+### 1. Embedding vs Referencing Relationships — MongoDB / NoSQL
 
-Relational entity modeling in PostgreSQL using Drizzle ORM (`pgTable`, constraints, indexes, triggers, RLS, and typed `relations`) to enforce ownership, state invariants, and data integrity at the database boundary.
+- **Files:** [`apps/server/src/ai/ai-analysis-model.ts`](../apps/server/src/ai/ai-analysis-model.ts), [`apps/server/src/ai/ai-analytics-pipeline.ts`](../apps/server/src/ai/ai-analytics-pipeline.ts), [`tests/integration/ai-mongodb.test.ts`](../tests/integration/ai-mongodb.test.ts)
+- **How it works:**
+  - **Embedded documents:** `IncidentAiAnalysis` embeds bounded subdocuments (`analysis`, `contextSnapshot`, `embeddedTimeline` with `_id: false`) inside a single parent document for single-query atomic reads/writes and point-in-time historical snapshots.
+  - **Referenced documents:** `IncidentPostmortem` stores a normalized `monitorRef: ObjectId` referencing `MonitorCatalog` (`ref: 'MonitorCatalog'`) resolved via Mongoose `.populate()` / `$lookup`. Updating shared metadata in `MonitorCatalog` reflects on subsequent populated reads without rewriting every historical document or risking the 16 MB BSON limit.
+- **Demonstrate / Test:** `tests/integration/ai-mongodb.test.ts` (runs in CI with `mongo:7.0` / Docker).
+- **Viva summary:** _"Embed bounded, immutable point-in-time data like AI snapshot summaries for single-query reads; reference shared or growing entities via identifiers (`ObjectId`) when consistency and avoiding data duplication matter."_
 
-### Where it is implemented & relevant files
+### 2. Aggregation Pipelines — MongoDB
 
-- **Drizzle schema & typed relations (11 tables):** [`apps/server/src/db/schema.ts`](../apps/server/src/db/schema.ts)
-- **SQL migrations (versioned 0000–0007):** [`apps/server/drizzle/`](../apps/server/drizzle/)
-- **Schema modeling verification tests:** [`apps/server/src/db/schema.test.ts`](../apps/server/src/db/schema.test.ts)
-- **Database integration tests:** [`tests/integration/incidents.test.ts`](../tests/integration/incidents.test.ts), [`monitors.test.ts`](../tests/integration/monitors.test.ts), [`status-pages.test.ts`](../tests/integration/status-pages.test.ts)
+- **Files:** [`apps/server/src/ai/ai-analytics-pipeline.ts`](../apps/server/src/ai/ai-analytics-pipeline.ts), [`apps/server/src/ai/ai-analytics-pipeline.test.ts`](../apps/server/src/ai/ai-analytics-pipeline.test.ts), [`tests/integration/ai-mongodb.test.ts`](../tests/integration/ai-mongodb.test.ts)
+- **How it works:** `buildCheckHealthAggregationPipeline` constructs a server-side MongoDB aggregation pipeline with:
+  1. `$match` — tenant-scoped (`ownerId`) + time-window (`checkedAt >= since`)
+  2. `$group` — computes `totalChecks`, `successfulChecks` (`SUCCESS`/`DEGRADED`), `failedChecks` (`FAILURE`), and `avgResponseTimeMs` (`$avg`) per `monitorId`
+  3. `$project` — computes rounded `avgResponseTimeMs` and `failureRate` (`failedChecks / totalChecks`)
+  4. `$sort` — orders by `failureRate DESC`, `totalChecks DESC`, `monitorId ASC`
+- **Demonstrate / Test:** Unit test `npx vitest run apps/server/src/ai/ai-analytics-pipeline.test.ts`; full DB execution in `tests/integration/ai-mongodb.test.ts`.
+- **Viva summary:** _"MongoDB executes `$match`, `$group`, `$project`, and `$sort` inside the database engine to compute per-monitor totals, failure rates, and average latency without pulling raw telemetry into Node memory."_
 
-### How it works
+### 3. Input Sanitization & Injection Awareness
 
-- **Core hierarchy & cascades:** `auth.users` → `profiles` (`id` PK/FK) → `monitors` (`owner_id` FK) → `monitor_headers`, `monitor_checks`, `incidents`, `monitor_notification_settings`, `status_pages`, and join table `status_page_monitors` (composite PK `(status_page_id, monitor_id)`). Cascading deletes ensure removing a monitor cleans up its headers, checks, incidents, and selections.
-- **Deliberate decoupling for retention:** `incidents.trigger_check_id` and `resolved_by_check_id` are stored as UUIDs _without_ FKs to `monitor_checks` so expiring old check rows never blocks or breaks incident history.
-- **Database-enforced invariants:**
-  - Partial unique index `incidents_one_active_per_monitor_uq` (`WHERE status <> 'RESOLVED'`) prevents duplicate active incidents under worker concurrency.
-  - Check constraints tie columns together (e.g., `monitors_lease_complete`, `monitors_request_body_complete`, `monitor_checks_latency_requires_response`, `incidents_resolved_consistent`).
-  - PostgreSQL triggers keep `incident_events` append-only (`0005`) and block cross-tenant monitors on status pages (`0007`).
-  - Row Level Security (`enableRLS()`) with no public policies locks all 11 tables to the API/worker database role.
-- **Drizzle `relations(...)`:** Models 1-to-1 (`monitors` ↔ `monitor_notification_settings`), 1-to-many (`monitors` → `monitor_checks`), and many-to-many (`status_pages` ↔ `monitors` via `status_page_monitors`) directly in TypeScript.
+- **Files:** [`packages/shared/src/input-sanitization.ts`](../packages/shared/src/input-sanitization.ts), [`packages/shared/src/input-sanitization.test.ts`](../packages/shared/src/input-sanitization.test.ts), [`apps/server/src/http/input-security.ts`](../apps/server/src/http/input-security.ts), [`apps/server/src/http/input-security.test.ts`](../apps/server/src/http/input-security.test.ts), [`apps/web/src/auth/schemas.ts`](../apps/web/src/auth/schemas.ts), [`apps/web/src/auth/schemas.test.ts`](../apps/web/src/auth/schemas.test.ts)
+- **How it works:**
+  - Server middleware (`inputSecurityMiddleware` in `app.ts`) enforces strict structure checks before route handlers: blocks NoSQL `$` operator keys (`$ne`, `$gt`), prototype-pollution keys (`__proto__`, `constructor`, `prototype`), NUL bytes, non-object JSON payloads, nesting depth > 20, nested query objects (`?search[$ne]=1`), and excessive query counts/lengths — returning `400 VALIDATION_ERROR` while preserving legitimate user strings and Drizzle parameterized SQL queries.
+  - Web auth schemas trim emails safely, block NUL/control bytes, enforce password bounds, and `escapeJsonForHtmlScript` prevents XSS in SSR state injection.
+- **Demonstrate / Test:** `npx vitest run packages/shared/src/input-sanitization.test.ts apps/server/src/http/input-security.test.ts apps/web/src/auth/schemas.test.ts`.
+- **Viva summary:** _"We combine Drizzle parameterized SQL queries, shared Zod schemas, SSR script escaping, and global Express structural guards that reject NoSQL operators, prototype pollution keys, and oversized inputs cleanly with HTTP 400 without corrupting valid punctuation."_
 
-### Why it was implemented this way
+### 4. Transactions — PostgreSQL
 
-- PostgreSQL relational constraints enforce invariants even under multi-worker races, while Drizzle keeps TypeScript types, `@rain/shared` field bounds, and SQL migrations in a single source of truth.
+- **Files:** [`apps/server/src/monitors/monitor-service.ts`](../apps/server/src/monitors/monitor-service.ts), [`apps/server/src/monitoring/monitoring-store.ts`](../apps/server/src/monitoring/monitoring-store.ts), [`apps/server/src/billing/billing-service.ts`](../apps/server/src/billing/billing-service.ts), [`tests/integration/transactions.test.ts`](../tests/integration/transactions.test.ts)
+- **How it works:** Multi-table mutations execute inside real PostgreSQL `db.transaction(async (tx) => ...)` blocks — creating monitors + encrypted headers, recording checks + incidents + outbox rows, and atomically persisting billing webhook events + order status + `PRO` subscription entitlement. On any constraint or validation failure mid-transaction, PostgreSQL rolls back all writes so zero partial rows remain.
+- **Demonstrate / Test:** `tests/integration/transactions.test.ts` (commit + forced-failure rollback verification in Testcontainers PostgreSQL).
+- **Viva summary:** _"Related PostgreSQL writes wrap in a real `db.transaction`; if inserting encrypted headers or validating a webhook order fails mid-way, Postgres rolls back every preceding write atomically."_
 
-### How to demonstrate it
+### 5. Containerization with Docker
 
-- Show [`apps/server/src/db/schema.ts`](../apps/server/src/db/schema.ts) and run `npx vitest run apps/server/src/db/schema.test.ts` (and `npm run test:integration` where Docker is available).
+- **Files:** [`.dockerignore`](../.dockerignore), [`apps/server/Dockerfile`](../apps/server/Dockerfile), [`apps/web/Dockerfile`](../apps/web/Dockerfile), [`apps/web/nginx.conf`](../apps/web/nginx.conf), [`docker-compose.yml`](../docker-compose.yml), [`apps/server/src/docker-config.test.ts`](../apps/server/src/docker-config.test.ts)
+- **How it works:** Multi-stage `node:26-alpine` backend image builds `@rain/shared` + `@rain/server`, installs only production dependencies (`npm ci --omit=dev`), runs as non-root `USER rain`, excludes `.env`/secrets via `.dockerignore`, and checks `/healthz`. Web image builds Vite static + SSR assets into unprivileged `nginxinc/nginx-unprivileged` proxying `/api/` and WebSocket `/ws`. `docker-compose.yml` coordinates Postgres 17, Redis 7, Mongo 7.0, API, Worker, and Web behind health checks.
+- **Demonstrate / Test:** `docker compose up --build` (on a Docker host); statically verified via `npx vitest run apps/server/src/docker-config.test.ts`.
+- **Viva summary:** _"Multi-stage Docker builds keep runtime images lean with non-root users, health checks, and `.dockerignore` excluding secrets, orchestrated reproducibly alongside Postgres, Redis, and Mongo in Docker Compose."_
 
-### Viva explanation
+### 6. Caching with Redis
 
-> "RAIN models 11 PostgreSQL tables with Drizzle ORM using UUID primary keys, cascading foreign keys, composite keys on join tables, partial unique indexes to guarantee at most one active incident per monitor, and check constraints aligned with Zod validation. Check IDs on incidents intentionally omit foreign keys so old check history can expire without touching incidents."
+- **Files:** [`apps/server/src/cache/redis-cache.ts`](../apps/server/src/cache/redis-cache.ts), [`apps/server/src/cache/redis-cache.test.ts`](../apps/server/src/cache/redis-cache.test.ts), [`apps/server/src/analytics/analytics-service.ts`](../apps/server/src/analytics/analytics-service.ts), [`apps/server/src/status-pages/status-page-service.ts`](../apps/server/src/status-pages/status-page-service.ts)
+- **How it works:** `createRedisCache` (`ioredis`) caches read-heavy `AnalyticsOverview`, per-monitor metrics (`ANALYTICS_CACHE_TTL_SECONDS`, default `30s`), and public status page payloads (`15s` TTL). Mutations invalidate caches cleanly — using atomic per-owner version bump keys (`INCR rain:v1:analytics:ver:{ownerId}`) for O(1) analytics invalidation and targeted key deletes for status page slugs. When Redis is down or unconfigured, requests fail open safely to PostgreSQL without crashing.
+- **Demonstrate / Test:** `npx vitest run apps/server/src/cache/redis-cache.test.ts`.
+- **Viva summary:** _"Read-heavy analytics and public status endpoints read-through Redis with short TTLs and O(1) versioned invalidation on writes, while failing open to PostgreSQL if Redis is unreachable."_
+
+### 7. WebSocket / Real-Time Communication
+
+- **Files:** [`apps/server/src/realtime/ws-hub.ts`](../apps/server/src/realtime/ws-hub.ts), [`apps/server/src/realtime/ws-hub.test.ts`](../apps/server/src/realtime/ws-hub.test.ts), [`packages/shared/src/realtime.ts`](../packages/shared/src/realtime.ts), [`apps/web/src/features/realtime/use-realtime.ts`](../apps/web/src/features/realtime/use-realtime.ts), [`apps/web/src/features/realtime/use-realtime.test.tsx`](../apps/web/src/features/realtime/use-realtime.test.tsx), [`apps/web/src/components/app-shell.tsx`](../apps/web/src/components/app-shell.tsx)
+- **How it works:** `createRealtimeHub` (`ws` in `noServer` mode at `/ws`) authenticates via a first `{ type: 'auth', token }` frame (verified with Supabase JWT), enforces per-user (`10`) and global (`1000`) socket caps + 30s `ping`/`pong` heartbeats, and indexes sockets strictly by `ownerId` so check/incident/billing events never leak across users. A Redis Pub/Sub bridge relays worker events to API sockets across processes, and the React hook invalidates TanStack Query caches and reconnects with exponential backoff.
+- **Demonstrate / Test:** Header `Live` indicator in `/app`; tests `npx vitest run apps/server/src/realtime/ws-hub.test.ts apps/web/src/features/realtime/use-realtime.test.tsx`.
+- **Viva summary:** _"Authenticated WebSocket connections at `/ws` subscribe strictly to each owner's tenant room, bridging worker check and incident events via Redis Pub/Sub to push live UI updates."_
+
+### 8. Scheduled Jobs / Cron
+
+- **Files:** [`apps/server/src/monitoring/cron-schedule.ts`](../apps/server/src/monitoring/cron-schedule.ts), [`apps/server/src/monitoring/cron-schedule.test.ts`](../apps/server/src/monitoring/cron-schedule.test.ts), [`apps/server/src/monitoring/scheduled-jobs.ts`](../apps/server/src/monitoring/scheduled-jobs.ts), [`apps/server/src/monitoring/scheduled-jobs.test.ts`](../apps/server/src/monitoring/scheduled-jobs.test.ts), [`apps/server/src/worker.ts`](../apps/server/src/worker.ts), [`apps/server/drizzle/0008_billing_and_cron.sql`](../apps/server/drizzle/0008_billing_and_cron.sql)
+- **How it works:** Extends RAIN's existing `worker` process instead of adding a competing scheduler. Uses a timezone-aware 5-field cron parser (`Intl.DateTimeFormat` handling UTC & regional timezones) paired with PostgreSQL `scheduled_jobs` rows (`FOR UPDATE SKIP LOCKED` + lease tokens) so horizontal workers never duplicate cron runs, process restarts preserve pending `next_run_at` schedules, and job exceptions are isolated and logged cleanly. Runs `prune_expired_monitor_checks` (`CHECK_RETENTION_CRON`) to clean aged check history safely.
+- **Demonstrate / Test:** `npx vitest run apps/server/src/monitoring/cron-schedule.test.ts apps/server/src/monitoring/scheduled-jobs.test.ts`.
+- **Viva summary:** _"Persistent cron schedules extend the existing monitoring worker using PostgreSQL `SKIP LOCKED` leases and timezone-aware `nextCronRun` calculations, ensuring crash recovery, zero duplicate runs, and isolated failure logging."_
+
+### 9. Server-Side Rendering (SSR)
+
+- **Files:** [`apps/web/src/entry-server.tsx`](../apps/web/src/entry-server.tsx), [`apps/web/src/entry-server.test.tsx`](../apps/web/src/entry-server.test.tsx), [`apps/server/src/ssr/status-page-ssr.ts`](../apps/server/src/ssr/status-page-ssr.ts), [`apps/server/src/ssr/status-page-ssr.test.ts`](../apps/server/src/ssr/status-page-ssr.test.ts), [`apps/web/src/main.tsx`](../apps/web/src/main.tsx), [`apps/web/src/features/status-pages/api.ts`](../apps/web/src/features/status-pages/api.ts), [`apps/web/src/features/status-pages/status-view.tsx`](../apps/web/src/features/status-pages/status-view.tsx)
+- **Architectural Trade-off:** Authenticated `/app/*` routes stay client-rendered because they rely on browser Supabase session storage (`localStorage` tokens) and private per-user API calls. **Public Status Pages (`/status/:slug`)** genuinely benefit from SSR (immediate uptime content, link previews/SEO metadata, zero auth cookie dependency) without disrupting authentication.
+- **How it works:** Express `GET /status/:slug` queries `statusPageService.publicView(slug)` (Redis-cached), renders HTML via React 19 `renderToString` (`dist-server/entry-server.js` or semantic fallback), injects XSS-escaped `window.__RAIN_SSR_DATA__` (`escapeJsonForHtmlScript`), and the client hydrates via `hydrateRoot` + TanStack Query `initialData` with `suppressHydrationWarning` on locale `<time>` elements.
+- **Demonstrate / Test:** `npx vitest run apps/server/src/ssr/status-page-ssr.test.ts apps/web/src/entry-server.test.tsx` and `npm run build` (builds client + SSR bundle).
+- **Viva summary:** _"We apply SSR selectively to public status pages (`/status/:slug`) using React `renderToString` and escaped `initialData` hydration for fast SEO-friendly loads, while keeping private authenticated dashboards cleanly client-side."_
+
+### 10. Payment Gateway Integration (Sandbox / Test Mode)
+
+- **Files:** [`packages/shared/src/billing.ts`](../packages/shared/src/billing.ts), [`apps/server/src/billing/payment-gateway.ts`](../apps/server/src/billing/payment-gateway.ts), [`apps/server/src/billing/billing-repository.ts`](../apps/server/src/billing/billing-repository.ts), [`apps/server/src/billing/billing-service.ts`](../apps/server/src/billing/billing-service.ts), [`apps/server/src/billing/billing-routes.ts`](../apps/server/src/billing/billing-routes.ts), [`apps/server/src/billing/billing.test.ts`](../apps/server/src/billing/billing.test.ts), [`apps/web/src/features/billing/billing-page.tsx`](../apps/web/src/features/billing/billing-page.tsx), [`apps/web/src/features/billing/billing-page.test.tsx`](../apps/web/src/features/billing/billing-page.test.tsx)
+- **How it works:** Integrates workspace upgrades (`FREE` 25 monitors → `PRO` 100 monitors at server-enforced `$19.00` USD) strictly in `SANDBOX` or `STRIPE_TEST` (`sk_test_...`) mode, rejecting live `sk_live_` keys at startup. Checkout creation, price calculation, session verification, and webhook HMAC-SHA256 verification (`crypto.timingSafeEqual` on raw request bytes) run solely server-side inside PostgreSQL transactions with unique `(provider, provider_event_id)` webhook deduplication in `billing_webhook_events`.
+- **Demonstrate / Test:** Navigate to Account Menu → **Plan & Billing** (`/app/billing`); tests `npx vitest run apps/server/src/billing/billing.test.ts apps/web/src/features/billing/billing-page.test.tsx`.
+- **Viva summary:** _"Server-side checkout creation and HMAC-signed webhooks enforce test-mode pricing, reject live keys, and update orders and PRO monitor quota inside one idempotent PostgreSQL transaction."_

@@ -16,7 +16,12 @@ export default defineConfig(({ mode }) => {
     server: {
       port: 5173,
       strictPort: true,
-      proxy: { '/api': apiTarget, '/healthz': apiTarget, '/readyz': apiTarget },
+      proxy: {
+        '/api': apiTarget,
+        '/healthz': apiTarget,
+        '/readyz': apiTarget,
+        '/ws': { target: apiTarget, ws: true },
+      },
     },
     preview: { port: 4173, proxy: { '/api': apiTarget } },
     build: { sourcemap: true },

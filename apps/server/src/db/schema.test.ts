@@ -2,6 +2,12 @@ import { INCIDENT_LIMITS, MONITOR_LIMITS, STATUS_PAGE_LIMITS } from '@rain/share
 import { getTableConfig } from 'drizzle-orm/pg-core';
 import { describe, expect, it } from 'vitest';
 import {
+  billingOrders,
+  billingOrdersRelations,
+  billingSubscriptions,
+  billingSubscriptionsRelations,
+  billingWebhookEvents,
+  billingWebhookEventsRelations,
   incidentEvents,
   incidentEventsRelations,
   incidents,
@@ -20,6 +26,7 @@ import {
   notificationDeliveriesRelations,
   profiles,
   profilesRelations,
+  scheduledJobs,
   statusPageMonitors,
   statusPageMonitorsRelations,
   statusPages,
@@ -38,10 +45,14 @@ const ALL_TABLES = [
   notificationAttempts,
   statusPages,
   statusPageMonitors,
+  scheduledJobs,
+  billingSubscriptions,
+  billingOrders,
+  billingWebhookEvents,
 ] as const;
 
 describe('PostgreSQL Drizzle schema modeling', () => {
-  it('defines all 11 application tables with RLS enabled and explicit primary keys', () => {
+  it('defines all 15 application tables with RLS enabled and explicit primary keys', () => {
     const names = ALL_TABLES.map((t) => getTableConfig(t).name);
     expect(names).toEqual([
       'profiles',
@@ -55,6 +66,10 @@ describe('PostgreSQL Drizzle schema modeling', () => {
       'notification_attempts',
       'status_pages',
       'status_page_monitors',
+      'scheduled_jobs',
+      'billing_subscriptions',
+      'billing_orders',
+      'billing_webhook_events',
     ]);
 
     for (const table of ALL_TABLES) {
@@ -207,7 +222,7 @@ describe('PostgreSQL Drizzle schema modeling', () => {
     );
   });
 
-  it('wires Drizzle relation metadata for all 11 tables', () => {
+  it('wires Drizzle relation metadata for all relational tables', () => {
     const relationObjects = [
       profilesRelations,
       monitorsRelations,
@@ -220,6 +235,9 @@ describe('PostgreSQL Drizzle schema modeling', () => {
       notificationAttemptsRelations,
       statusPagesRelations,
       statusPageMonitorsRelations,
+      billingSubscriptionsRelations,
+      billingOrdersRelations,
+      billingWebhookEventsRelations,
     ];
     for (const rel of relationObjects) {
       expect(rel.table).toBeDefined();

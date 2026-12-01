@@ -9,7 +9,10 @@ import type { VerifyAccessToken } from './auth/verify-token.js';
 import type { ProfileStore } from './db/profiles.js';
 import { AppError } from './errors.js';
 import { errorHandler, notFoundHandler } from './http/error-handler.js';
+import { inputSecurityMiddleware } from './http/input-security.js';
 import { genRequestId } from './http/request-id.js';
+import { billingRouter, billingWebhookRouter } from './billing/billing-routes.js';
+import type { BillingService } from './billing/billing-service.js';
 import { monitorRouter, type ManualCheckRateLimits } from './monitors/monitor-routes.js';
 import type { MonitorService } from './monitors/monitor-service.js';
 import { analyticsRouter } from './analytics/analytics-routes.js';
@@ -24,6 +27,7 @@ import { aiAnalysisRouter, type AiAnalysisRateLimits } from './ai/ai-analysis-ro
 import type { AiAnalysisService } from './ai/ai-analysis-service.js';
 import { healthRouter, type ReadinessProbe } from './routes/health.js';
 import { meRouter } from './routes/me.js';
+import { publicStatusSsrRouter, type StatusPageSsrOptions } from './ssr/status-page-ssr.js';
 
 export interface AppDependencies {
   logger: Logger;
@@ -38,6 +42,9 @@ export interface AppDependencies {
   analytics: AnalyticsService;
   notifications: NotificationService;
   statusPages: StatusPageService;
+  billing?: BillingService;
+  enableSsr?: boolean;
+  ssrOptions?: StatusPageSsrOptions;
   /** Requests per minute per client IP on the public status-page API. */
   publicRateLimitPerMinute?: number;
   readiness: ReadinessProbe;
@@ -75,9 +82,19 @@ export function createApp(deps: AppDependencies): Express {
       maxAge: 600,
     }),
   );
+  // Mounted before express.json() so HMAC signature verification inspects exact raw bytes.
+  if (deps.billing) {
+    app.use('/api/v1', billingWebhookRouter(deps.billing));
+  }
+
   app.use(express.json({ limit: BODY_LIMIT }));
+  app.use(inputSecurityMiddleware());
 
   app.use(healthRouter(deps.readiness));
+
+  if (deps.enableSsr) {
+    app.use(publicStatusSsrRouter(deps.statusPages, deps.ssrOptions));
+  }
 
   // Public status pages: no authentication, their own rate limit, never cached. Mounted before
   // the authenticated /api router so these paths never reach requireAuth.
@@ -116,6 +133,9 @@ export function createApp(deps: AppDependencies): Express {
   api.use('/v1', analyticsRouter(deps.analytics));
   api.use('/v1', notificationRouter(deps.notifications));
   api.use('/v1', statusPageRouter(deps.statusPages));
+  if (deps.billing) {
+    api.use('/v1', billingRouter(deps.billing));
+  }
   app.use('/api', api);
 
   app.use(notFoundHandler);

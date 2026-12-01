@@ -25,6 +25,12 @@ export const REDACT_PATHS = [
   '*.mongodbUri',
   '*.ENCRYPTION_KEY',
   '*.signingSecret',
+  '*.REDIS_URL',
+  '*.redisUrl',
+  '*.PAYMENT_SECRET_KEY',
+  '*.PAYMENT_WEBHOOK_SECRET',
+  'req.headers["stripe-signature"]',
+  'req.headers["x-rain-signature"]',
 ];
 
 export interface LoggerOptions {

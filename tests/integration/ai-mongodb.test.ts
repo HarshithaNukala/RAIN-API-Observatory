@@ -2,12 +2,19 @@ import { randomUUID } from 'node:crypto';
 import { AI_ANALYSIS_PROMPT_VERSION } from '@rain/shared';
 import { GenericContainer, Wait, type StartedTestContainer } from 'testcontainers';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import {
+  buildCheckHealthAggregationPipeline,
+  getIncidentPostmortemModel,
+  getMonitorCatalogModel,
+  getTelemetryCheckModel,
+} from '../../apps/server/src/ai/ai-analytics-pipeline.js';
 import { getIncidentAiAnalysisModel } from '../../apps/server/src/ai/ai-analysis-model.js';
 import {
   connectAiMongo,
   createAiAnalysisRepository,
   type AiAnalysisRepository,
 } from '../../apps/server/src/ai/ai-analysis-repository.js';
+import type { Connection } from 'mongoose';
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
 
@@ -29,6 +36,7 @@ function assertSafeTestMongoUri(raw: string, allowedHosts: string[] = []): strin
 
 describe('MongoDB AI analysis integration', () => {
   let container: StartedTestContainer | undefined;
+  let connection: Connection;
   let repo: AiAnalysisRepository;
   let closeMongo: () => Promise<void>;
   let cleanCollection: () => Promise<void>;
@@ -58,10 +66,19 @@ describe('MongoDB AI analysis integration', () => {
     }
 
     const handle = await connectAiMongo(uri, dbName);
+    connection = handle.connection;
     repo = createAiAnalysisRepository(handle.connection);
-    const model = getIncidentAiAnalysisModel(handle.connection);
+    const analysisModel = getIncidentAiAnalysisModel(handle.connection);
+    const telemetryModel = getTelemetryCheckModel(handle.connection);
+    const catalogModel = getMonitorCatalogModel(handle.connection);
+    const postmortemModel = getIncidentPostmortemModel(handle.connection);
     cleanCollection = async () => {
-      await model.deleteMany({});
+      await Promise.all([
+        analysisModel.deleteMany({}),
+        telemetryModel.deleteMany({}),
+        catalogModel.deleteMany({}),
+        postmortemModel.deleteMany({}),
+      ]);
     };
     closeMongo = handle.close;
   }, 180_000);
@@ -123,5 +140,215 @@ describe('MongoDB AI analysis integration', () => {
     expect(await repo.remove(bob, incidentId, created.id)).toBe(false);
     expect(await repo.remove(alice, incidentId, created.id)).toBe(true);
     expect(await repo.findById(alice, incidentId, created.id)).toBeNull();
+  });
+
+  /**
+   * Embedding vs Referencing demonstration:
+   * - Embedded subdocuments (`contextSnapshot`, `embeddedTimeline`) live inside one parent document:
+   *   single-query reads and atomic single-doc writes, ideal for bounded snapshots that must preserve
+   *   point-in-time state, at the cost of data duplication if source entities later change.
+   * - Referenced documents (`monitorRef: ObjectId` -> `MonitorCatalog`) store a normalized identifier:
+   *   updating shared monitor metadata reflects immediately on populated/$lookup reads and avoids
+   *   hitting MongoDB's 16 MB document limit on growing child lists, at the cost of extra read work.
+   */
+  it('demonstrates embedded snapshots vs normalized document referencing ($lookup / populate)', async () => {
+    const Catalog = getMonitorCatalogModel(connection);
+    const Postmortem = getIncidentPostmortemModel(connection);
+
+    const ownerId = randomUUID();
+    const incidentId = randomUUID();
+    const monitorId = randomUUID();
+
+    // Create normalized parent monitor metadata document (referenced side).
+    const catalog = await Catalog.create({
+      ownerId,
+      slug: 'checkout-v1',
+      displayName: 'Checkout API v1',
+      region: 'us-east-1',
+    });
+
+    // Postmortem embeds its small timeline array while referencing the shared MonitorCatalog via ObjectId.
+    const postmortem = await Postmortem.create({
+      ownerId,
+      incidentId,
+      monitorRef: catalog._id,
+      summary: 'TLS handshake stall in eu-west fallback',
+      embeddedTimeline: [
+        { timestamp: '2026-06-01T10:00:00Z', note: 'Outage confirmed' },
+        { timestamp: '2026-06-01T10:06:00Z', note: 'Traffic drained and recovered' },
+      ],
+    });
+
+    // Meanwhile an AI analysis document embeds `contextSnapshot.monitorName` directly inside itself.
+    const analysis = await repo.create({
+      ownerId,
+      incidentId,
+      monitorId,
+      promptVersion: AI_ANALYSIS_PROMPT_VERSION,
+      model: 'gemini-2.5-flash',
+      focusQuestion: null,
+      analysis: {
+        incidentSummary: 'Checkout API stalled during TLS handshake.',
+        potentialCauses: ['Intermediate CA stall.'],
+        supportingEvidence: ['3 checks failed with TLS_ERROR.'],
+        suggestedInvestigationSteps: ['Inspect ingress TLS logs.'],
+        recommendedActions: ['Verify edge certificate chain.'],
+        confidenceLevel: 'HIGH',
+        limitations: ['Backend app trace unavailable.'],
+      },
+      contextSnapshot: {
+        monitorName: 'Checkout API v1',
+        incidentStatus: 'RESOLVED',
+        incidentSeverity: 'HIGH',
+        checksAnalyzed: 3,
+        failedChecksInWindow: 3,
+        avgLatencyMs: null,
+      },
+    });
+
+    // Update the canonical monitor name in MonitorCatalog:
+    await Catalog.updateOne({ _id: catalog._id }, { $set: { displayName: 'Checkout API v2' } });
+
+    // Referenced lookup reflects the updated shared document without rewriting Postmortem rows.
+    const populated = await Postmortem.findById(postmortem._id).populate<{
+      monitorRef: { displayName: string; region: string };
+    }>('monitorRef');
+    expect(populated?.monitorRef.displayName).toBe('Checkout API v2');
+    expect(populated?.embeddedTimeline).toHaveLength(2);
+
+    // Embedded snapshot intentionally preserves the point-in-time name captured when analyzed.
+    const storedAnalysis = await repo.findById(ownerId, incidentId, analysis.id);
+    expect(storedAnalysis?.contextSnapshot.monitorName).toBe('Checkout API v1');
+  });
+
+  it('executes MongoDB aggregation pipeline ($match, $group, $project, $sort) for API check rollups', async () => {
+    const Telemetry = getTelemetryCheckModel(connection);
+    const alice = randomUUID();
+    const bob = randomUUID();
+    const paymentsId = randomUUID();
+    const authId = randomUUID();
+    const now = new Date('2026-06-01T12:00:00.000Z');
+    const inWindow = (minsAgo: number) => new Date(now.getTime() - minsAgo * 60_000);
+
+    await Telemetry.insertMany([
+      // Payments API: 4 checks in window -> 2 passing (100ms, 200ms), 2 failing -> failureRate 0.5, avg 150ms
+      {
+        ownerId: alice,
+        monitorId: paymentsId,
+        monitorName: 'Payments',
+        outcome: 'SUCCESS',
+        latencyMs: 100,
+        checkedAt: inWindow(10),
+      },
+      {
+        ownerId: alice,
+        monitorId: paymentsId,
+        monitorName: 'Payments',
+        outcome: 'DEGRADED',
+        latencyMs: 200,
+        checkedAt: inWindow(8),
+      },
+      {
+        ownerId: alice,
+        monitorId: paymentsId,
+        monitorName: 'Payments',
+        outcome: 'FAILURE',
+        latencyMs: null,
+        checkedAt: inWindow(6),
+      },
+      {
+        ownerId: alice,
+        monitorId: paymentsId,
+        monitorName: 'Payments',
+        outcome: 'FAILURE',
+        latencyMs: null,
+        checkedAt: inWindow(4),
+      },
+      // Auth API: 4 checks in window -> 4 passing (50, 70, 80, 100ms), 0 failing -> failureRate 0, avg 75ms
+      {
+        ownerId: alice,
+        monitorId: authId,
+        monitorName: 'Auth',
+        outcome: 'SUCCESS',
+        latencyMs: 50,
+        checkedAt: inWindow(12),
+      },
+      {
+        ownerId: alice,
+        monitorId: authId,
+        monitorName: 'Auth',
+        outcome: 'SUCCESS',
+        latencyMs: 70,
+        checkedAt: inWindow(9),
+      },
+      {
+        ownerId: alice,
+        monitorId: authId,
+        monitorName: 'Auth',
+        outcome: 'SUCCESS',
+        latencyMs: 80,
+        checkedAt: inWindow(5),
+      },
+      {
+        ownerId: alice,
+        monitorId: authId,
+        monitorName: 'Auth',
+        outcome: 'SUCCESS',
+        latencyMs: 100,
+        checkedAt: inWindow(2),
+      },
+      // Old record outside 1-hour window & another tenant's record (must be excluded by $match)
+      {
+        ownerId: alice,
+        monitorId: authId,
+        monitorName: 'Auth',
+        outcome: 'FAILURE',
+        latencyMs: null,
+        checkedAt: inWindow(180),
+      },
+      {
+        ownerId: bob,
+        monitorId: randomUUID(),
+        monitorName: 'Bob API',
+        outcome: 'FAILURE',
+        latencyMs: null,
+        checkedAt: inWindow(3),
+      },
+    ]);
+
+    const pipeline = buildCheckHealthAggregationPipeline({
+      ownerId: alice,
+      since: new Date(now.getTime() - 60 * 60_000),
+    });
+    const aggregated = await Telemetry.aggregate<{
+      monitorId: string;
+      monitorName: string;
+      totalChecks: number;
+      successfulChecks: number;
+      failedChecks: number;
+      avgResponseTimeMs: number | null;
+      failureRate: number;
+    }>(pipeline);
+
+    expect(aggregated).toEqual([
+      {
+        monitorId: paymentsId,
+        monitorName: 'Payments',
+        totalChecks: 4,
+        successfulChecks: 2,
+        failedChecks: 2,
+        avgResponseTimeMs: 150,
+        failureRate: 0.5,
+      },
+      {
+        monitorId: authId,
+        monitorName: 'Auth',
+        totalChecks: 4,
+        successfulChecks: 4,
+        failedChecks: 0,
+        avgResponseTimeMs: 75,
+        failureRate: 0,
+      },
+    ]);
   });
 });

@@ -23,8 +23,10 @@ This document maps all **17 mandatory assessment concepts** to their exact imple
 | 13  | React `useState`                           | Implemented                                         | `apps/web/src/features/incidents/incident-ai-panel.tsx`                                                 |
 | 14  | MongoDB CRUD Operations                    | Implemented                                         | `apps/server/src/ai/ai-analysis-repository.ts`, `apps/server/src/ai/ai-analysis-routes.ts`              |
 | 15  | MongoDB Schema Modelling                   | Implemented                                         | `apps/server/src/ai/ai-analysis-model.ts`                                                               |
-| 16  | Relational Schema Design (PK / FK)         | Implemented                                         | `apps/server/src/db/schema.ts`, `apps/server/drizzle/0000`–`0007`                                       |
+| 16  | Relational Schema Design (PK / FK)         | Implemented                                         | `apps/server/src/db/schema.ts`, `apps/server/drizzle/0000`–`0008`                                       |
 | 17  | SQL JOINs (PostgreSQL)                     | Implemented                                         | `apps/server/src/incidents/incident-repository.ts`, `apps/server/src/analytics/analytics-repository.ts` |
+
+For the additional 10 advanced full-stack, security, infrastructure, and real-time Viva concepts (MongoDB Embedding vs Referencing, MongoDB Aggregation Pipelines, Input Sanitization, PostgreSQL Transactions, Docker, Redis Caching, WebSockets, Persistent Cron Jobs, SSR, and Sandbox Payment Gateway), see [`docs/viva-concepts.md`](viva-concepts.md).
 
 ---
 

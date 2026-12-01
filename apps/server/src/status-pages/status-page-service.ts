@@ -8,6 +8,7 @@ import {
   type StatusPageSummary,
   type UpdateStatusPage,
 } from '@rain/shared';
+import { NOOP_CACHE, type CacheStore } from '../cache/redis-cache.js';
 import type { ProfileStore } from '../db/profiles.js';
 import type { StatusPageRow } from '../db/schema.js';
 import { AppError } from '../errors.js';
@@ -52,6 +53,8 @@ export interface StatusPageService {
 export interface StatusPageServiceDependencies {
   repository: StatusPageRepository;
   profiles: ProfileStore;
+  cache?: CacheStore;
+  cacheTtlSeconds?: number;
   now?: () => Date;
 }
 
@@ -110,7 +113,10 @@ function toPage(row: StatusPageRow, monitors: PageMonitorRow[]): StatusPage {
 
 export function createStatusPageService(deps: StatusPageServiceDependencies): StatusPageService {
   const { repository } = deps;
+  const cache = deps.cache ?? NOOP_CACHE;
+  const cacheTtlSeconds = deps.cacheTtlSeconds ?? 15;
   const now = deps.now ?? (() => new Date());
+  const publicCacheKey = (slug: string) => `rain:v1:status:public:${slug}`;
 
   async function loadOwned(tx: StatusPageQueries, ownerId: string, id: string, forUpdate = false) {
     const row = await tx.findById(ownerId, id, { forUpdate });
@@ -119,18 +125,25 @@ export function createStatusPageService(deps: StatusPageServiceDependencies): St
   }
 
   /** Runs a change to an owned page and its monitors, then returns the fresh configuration. */
-  function mutate(
+  async function mutate(
     ownerId: string,
     id: string,
     work: (tx: StatusPageQueries, page: StatusPageRow) => Promise<void>,
   ) {
-    return repository.transaction(async (tx) => {
+    let previousSlug: string | null = null;
+    const result = await repository.transaction(async (tx) => {
       const page = await loadOwned(tx, ownerId, id, true);
+      previousSlug = page.slug;
       await work(tx, page);
       // Any change to the page or its monitors counts as an update of the page.
       const updated = (await tx.update(ownerId, id, { updatedAt: now() })) ?? page;
       return toPage(updated, await tx.listMonitors(id));
     });
+    if (cache.enabled) {
+      if (previousSlug) await cache.del(publicCacheKey(previousSlug));
+      if (result.slug !== previousSlug) await cache.del(publicCacheKey(result.slug));
+    }
+    return result;
   }
 
   /** Rewrites positions as 0..n-1 in the given order. */
@@ -255,7 +268,9 @@ export function createStatusPageService(deps: StatusPageServiceDependencies): St
 
     async remove(ownerId, id) {
       // Its monitor selections go with it (ON DELETE CASCADE).
+      const existing = cache.enabled ? await repository.findById(ownerId, id) : undefined;
       if (!(await repository.delete(ownerId, id))) throw statusPageNotFound();
+      if (cache.enabled && existing) await cache.del(publicCacheKey(existing.slug));
     },
 
     addMonitor(ownerId, id, input) {
@@ -325,7 +340,11 @@ export function createStatusPageService(deps: StatusPageServiceDependencies): St
     },
 
     async publicView(slug) {
-      return repository.transaction(
+      if (cache.enabled) {
+        const cached = await cache.get<PublicStatusPage>(publicCacheKey(slug));
+        if (cached) return cached;
+      }
+      const view = await repository.transaction(
         async (tx) => {
           const page = await tx.findPublishedBySlug(slug);
           if (!page) throw statusPageNotFound();
@@ -333,6 +352,8 @@ export function createStatusPageService(deps: StatusPageServiceDependencies): St
         },
         { isolationLevel: 'repeatable read', accessMode: 'read only' },
       );
+      if (cache.enabled) await cache.set(publicCacheKey(slug), view, cacheTtlSeconds);
+      return view;
     },
   };
 }

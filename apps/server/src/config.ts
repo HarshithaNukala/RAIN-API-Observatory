@@ -60,6 +60,24 @@ const aiEnv = {
   MONGODB_DB_NAME: z.string().trim().min(1).max(64).default('rain_ai'),
 };
 
+const redisUrlSchema = z
+  .string()
+  .regex(/^rediss?:\/\//, 'must be a redis:// or rediss:// connection URL')
+  .optional();
+
+const billingEnv = {
+  PAYMENT_PROVIDER: z.enum(['SANDBOX', 'STRIPE_TEST']).default('SANDBOX'),
+  PAYMENT_SECRET_KEY: z
+    .string()
+    .min(8, 'looks too short for a test payment secret key')
+    .refine(
+      (v) => !v.startsWith('sk_live_') && !v.startsWith('rk_live_'),
+      'live payment keys are forbidden; use sandbox/test keys only',
+    )
+    .optional(),
+  PAYMENT_WEBHOOK_SECRET: z.string().min(8, 'must be at least 8 characters').optional(),
+};
+
 function emailConfig(parsed: {
   RESEND_API_KEY?: string | undefined;
   NOTIFICATION_EMAIL_FROM?: string | undefined;
@@ -106,6 +124,11 @@ const workerEnv = commonEnv.extend({
     .min(MIN_DISPATCH_LEASE_SECONDS, `must be at least ${MIN_DISPATCH_LEASE_SECONDS}`)
     .max(3600)
     .default(60),
+  REDIS_URL: redisUrlSchema,
+  SCHEDULED_JOBS_ENABLED: z.string().default('true'),
+  SCHEDULED_JOBS_TIMEZONE: z.string().trim().min(1).max(64).default('UTC'),
+  CHECK_RETENTION_CRON: z.string().trim().min(9).max(64).default('0 3 * * *'),
+  CHECK_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(90),
 });
 
 const serverEnv = commonEnv.extend({
@@ -121,6 +144,9 @@ const serverEnv = commonEnv.extend({
   ...encryptionEnv,
   ...emailEnv,
   ...aiEnv,
+  ...billingEnv,
+  REDIS_URL: redisUrlSchema,
+  ANALYTICS_CACHE_TTL_SECONDS: z.coerce.number().int().min(5).max(3600).default(30),
   MAX_MONITORS_PER_USER: z.coerce.number().int().min(1).max(1000).default(25),
 });
 
@@ -135,12 +161,21 @@ export interface EmailConfig {
   resend: { apiKey: string; from: string } | null;
 }
 
+export interface ScheduledJobsConfig {
+  enabled: boolean;
+  timezone: string;
+  checkRetentionCron: string;
+  checkRetentionDays: number;
+}
+
 export interface WorkerConfig extends BaseConfig {
   encryption: EncryptionConfig;
   worker: WorkerSettings & { shutdownGraceMs: number; dbMaxConnections: number };
   email: EmailConfig;
   appBaseUrl: string;
   dispatcher: DispatcherSettings;
+  redisUrl: string | null;
+  scheduledJobs: ScheduledJobsConfig;
 }
 
 export interface AuthConfig {
@@ -161,6 +196,17 @@ export interface AiConfig {
   mongodb: { uri: string; dbName: string } | null;
 }
 
+export interface BillingConfig {
+  provider: 'SANDBOX' | 'STRIPE_TEST';
+  secretKey: string | null;
+  webhookSecret: string;
+}
+
+export interface CacheConfig {
+  redisUrl: string | null;
+  analyticsTtlSeconds: number;
+}
+
 export interface ServerConfig extends BaseConfig {
   port: number;
   auth: AuthConfig;
@@ -171,6 +217,8 @@ export interface ServerConfig extends BaseConfig {
   /** Whether the worker can send email (shown on the settings page; the key stays server-side). */
   emailConfigured: boolean;
   ai: AiConfig;
+  cache: CacheConfig;
+  billing: BillingConfig;
 }
 
 type Env = Record<string, string | undefined>;
@@ -269,6 +317,13 @@ export function loadWorkerConfig(env: Env): WorkerConfig {
       leaseSeconds: parsed.NOTIFY_LEASE_SECONDS,
       maxBackoffMs: Math.max(30_000, parsed.NOTIFY_POLL_INTERVAL_MS),
     },
+    redisUrl: parsed.REDIS_URL ?? null,
+    scheduledJobs: {
+      enabled: parsed.SCHEDULED_JOBS_ENABLED.toLowerCase() !== 'false',
+      timezone: parsed.SCHEDULED_JOBS_TIMEZONE,
+      checkRetentionCron: parsed.CHECK_RETENTION_CRON,
+      checkRetentionDays: parsed.CHECK_RETENTION_DAYS,
+    },
   };
 }
 
@@ -305,6 +360,15 @@ export function loadServerConfig(env: Env): ServerConfig {
       mongodb: parsed.MONGODB_URI
         ? { uri: parsed.MONGODB_URI, dbName: parsed.MONGODB_DB_NAME }
         : null,
+    },
+    cache: {
+      redisUrl: parsed.REDIS_URL ?? null,
+      analyticsTtlSeconds: parsed.ANALYTICS_CACHE_TTL_SECONDS,
+    },
+    billing: {
+      provider: parsed.PAYMENT_PROVIDER,
+      secretKey: parsed.PAYMENT_SECRET_KEY ?? null,
+      webhookSecret: parsed.PAYMENT_WEBHOOK_SECRET ?? 'rain-sandbox-webhook-dev-secret',
     },
   };
 }
