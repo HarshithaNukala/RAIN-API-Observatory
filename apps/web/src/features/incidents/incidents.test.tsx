@@ -314,6 +314,38 @@ describe('incident AI analysis UI', () => {
     expect(screen.queryByRole('button', { name: 'Generate AI Analysis' })).not.toBeInTheDocument();
   });
 
+  it('shows a loading state while generating and the provider error if generation fails', async () => {
+    const { fake, open } = seedThree();
+    const { user } = renderApp(`/app/incidents/${open.id}`, fake);
+    const generate = await screen.findByRole('button', { name: 'Generate AI Analysis' });
+
+    // Loading: the button switches to a disabled "Generating…" state until the response arrives.
+    fake.latencyMs = 300;
+    await user.click(generate);
+    const pending = await screen.findByRole('button', { name: /Generating/ });
+    expect(pending).toBeDisabled();
+    expect(
+      await screen.findByText(/Payments recorded consecutive check failures/),
+    ).toBeInTheDocument();
+    fake.latencyMs = 0;
+
+    // Error: an invalid model response is reported, and nothing new is added to the history.
+    fake.failNext('POST', /\/ai-analyses$/, {
+      status: 502,
+      body: {
+        error: {
+          code: 'AI_PROVIDER_ERROR',
+          message: 'The AI provider returned an invalid analysis. Nothing was saved.',
+        },
+      },
+    });
+    await user.click(screen.getByRole('button', { name: 'Generate AI Analysis' }));
+    expect(
+      await screen.findByText('The AI provider returned an invalid analysis. Nothing was saved.'),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Generate AI Analysis' })).toBeEnabled();
+  });
+
   it('shows an error state with retry when loading analyses fails', async () => {
     const { fake, open } = seedThree();
     fake.failNext('GET', /\/ai-analyses$/, 'network-error');

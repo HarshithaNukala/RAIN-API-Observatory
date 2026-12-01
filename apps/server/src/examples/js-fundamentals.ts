@@ -1,6 +1,6 @@
 /**
- * Isolated educational examples for Kalvium assessment concepts #11 (JavaScript Hoisting) and
- * #12 (Promises vs Callbacks). Production RAIN business logic does NOT import this module; it
+ * Isolated educational examples for Kalvium assessment concepts #10 (Event Loop), #11 (JavaScript
+ * Hoisting) and #12 (Promises vs Callbacks). Production RAIN business logic does NOT import this module; it
  * exists solely as a self-contained, executable demonstration covered by unit tests.
  */
 
@@ -95,4 +95,29 @@ export async function runPromisePipeline(seed: number): Promise<number> {
   const first = await fetchStepWithPromise(seed, false);
   const second = await fetchStepWithPromise(first, false);
   return second;
+}
+
+/**
+ * Concept #10 — JavaScript Event Loop
+ *
+ * Node runs JavaScript on one thread. Synchronous code always finishes first; then the
+ * microtask queue (resolved promises, `queueMicrotask`) drains completely; only then does the
+ * loop move on to macrotasks such as timers (`setTimeout`). I/O callbacks (sockets, database
+ * replies) are macrotasks too, which is why RAIN's worker can wait on many slow HTTP checks while
+ * the same process keeps serving other work: waiting never blocks the thread.
+ *
+ * Returns the order in which the labelled steps actually ran.
+ */
+export function demonstrateEventLoopOrder(): Promise<string[]> {
+  const order: string[] = [];
+  return new Promise((resolve) => {
+    order.push('1 sync: start');
+    setTimeout(() => {
+      order.push('5 macrotask: setTimeout(0)');
+      resolve(order);
+    }, 0);
+    Promise.resolve().then(() => order.push('3 microtask: promise.then'));
+    queueMicrotask(() => order.push('4 microtask: queueMicrotask'));
+    order.push('2 sync: end');
+  });
 }

@@ -129,9 +129,17 @@ async function startHttpsServer() {
       res.writeHead(200).end('ok');
     },
   );
+  // A socket whose TLS handshake failed never becomes an HTTP connection, so
+  // closeAllConnections() misses it and server.close() would wait for it: destroy raw sockets too.
+  const sockets = new Set<Socket>();
+  server.on('connection', (s: Socket) => {
+    sockets.add(s);
+    s.on('close', () => sockets.delete(s));
+  });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   cleanups.push(() => new Promise<void>((r) => server.close(() => r())));
   cleanups.push(() => server.closeAllConnections());
+  cleanups.push(() => sockets.forEach((s) => s.destroy()));
   return { port: (server.address() as AddressInfo).port, sni, requests };
 }
 

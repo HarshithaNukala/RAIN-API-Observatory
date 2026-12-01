@@ -17,7 +17,7 @@ This document maps all **17 mandatory assessment concepts** to their exact imple
 | 7   | Async Data Fetching from API               | Implemented                                         | `apps/web/src/features/incidents/ai-analysis-api.ts`, `apps/web/src/lib/api-client.ts`                  |
 | 8   | JavaScript Async/Await                     | Implemented                                         | `apps/server/src/ai/ai-analysis-service.ts`, `apps/server/src/ai/gemini-client.ts`                      |
 | 9   | JavaScript Closures                        | Implemented                                         | `apps/server/src/ai/ai-analysis-routes.ts`, `apps/server/src/incidents/incident-repository.ts`          |
-| 10  | JavaScript Event Loop                      | Implemented                                         | `apps/server/src/monitoring/worker-engine.ts`, `apps/server/src/ai/gemini-client.ts`                    |
+| 10  | JavaScript Event Loop                      | Implemented (+ Isolated Example)                    | `apps/server/src/monitoring/worker-engine.ts`, `apps/server/src/examples/js-fundamentals.ts`            |
 | 11  | JavaScript Hoisting                        | Implemented (Isolated Examples, Backend + Frontend) | `apps/server/src/examples/js-fundamentals.ts`, `apps/web/src/examples/hoisting/hoisting-demos.ts`       |
 | 12  | Promises vs Callbacks                      | Implemented (Isolated Example)                      | `apps/server/src/examples/js-fundamentals.ts`                                                           |
 | 13  | React `useState`                           | Implemented                                         | `apps/web/src/features/incidents/incident-ai-panel.tsx`                                                 |
@@ -98,7 +98,8 @@ This document maps all **17 mandatory assessment concepts** to their exact imple
 
 ### 10. JavaScript Event Loop
 
-- **File paths:** `apps/server/src/monitoring/worker-engine.ts`, `apps/server/src/ai/gemini-client.ts`
+- **File paths:** `apps/server/src/monitoring/worker-engine.ts`, `apps/server/src/ai/gemini-client.ts`, and the isolated example `apps/server/src/examples/js-fundamentals.ts` (`demonstrateEventLoopOrder`, tested in `js-fundamentals.test.ts`)
+- **Executable example:** `demonstrateEventLoopOrder()` records the order in which code runs — synchronous code first, then every microtask (`promise.then`, `queueMicrotask`), then the `setTimeout(0)` macrotask — and the test asserts exactly that order.
 - **Implementation:** Node.js executes JS on a single event loop thread while offloading network and database I/O to libuv/OS asynchronous APIs. In `worker-engine.ts`, the monitoring loop manages up to `concurrency` checks concurrently using an active `Set<Promise<void>>`, non-blocking timer pauses (`setTimeout`), and `Promise.race` / `Promise.allSettled` during graceful shutdown. In `gemini-client.ts`, `AbortController` + `setTimeout` cancels stalled LLM calls without blocking other Express requests.
 - **Assessor explanation:** Because neither the monitoring worker nor the Gemini HTTP adapter blocks the main thread, Express can serve concurrent API users while background checks and LLM calls await network I/O.
 
