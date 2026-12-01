@@ -19,7 +19,7 @@ import {
   MONITOR_METHODS,
   MONITOR_STATUSES,
 } from '@rain/shared';
-import { sql } from 'drizzle-orm';
+import { relations, sql } from 'drizzle-orm';
 import {
   boolean,
   check,
@@ -645,3 +645,116 @@ export const statusPageMonitors = pgTable(
 ).enableRLS();
 
 export type StatusPageMonitorRow = typeof statusPageMonitors.$inferSelect;
+
+/* ---------------------------------------------------------------------------------------------- */
+/* Drizzle relational metadata (one-to-one, one-to-many, and many-to-many associations)           */
+/* ---------------------------------------------------------------------------------------------- */
+
+export const profilesRelations = relations(profiles, ({ one, many }) => ({
+  authUser: one(authUsers, { fields: [profiles.id], references: [authUsers.id] }),
+  monitors: many(monitors),
+  incidents: many(incidents, { relationName: 'incidentOwner' }),
+  acknowledgedIncidents: many(incidents, { relationName: 'incidentAcknowledger' }),
+  incidentEvents: many(incidentEvents),
+  notificationSettings: many(monitorNotificationSettings),
+  notificationDeliveries: many(notificationDeliveries),
+  statusPages: many(statusPages),
+}));
+
+export const monitorsRelations = relations(monitors, ({ one, many }) => ({
+  owner: one(profiles, { fields: [monitors.ownerId], references: [profiles.id] }),
+  headers: many(monitorHeaders),
+  checks: many(monitorChecks),
+  incidents: many(incidents),
+  notificationSettings: one(monitorNotificationSettings, {
+    fields: [monitors.id],
+    references: [monitorNotificationSettings.monitorId],
+  }),
+  notificationDeliveries: many(notificationDeliveries),
+  statusPageMonitors: many(statusPageMonitors),
+}));
+
+export const monitorHeadersRelations = relations(monitorHeaders, ({ one }) => ({
+  monitor: one(monitors, { fields: [monitorHeaders.monitorId], references: [monitors.id] }),
+}));
+
+export const monitorChecksRelations = relations(monitorChecks, ({ one }) => ({
+  monitor: one(monitors, { fields: [monitorChecks.monitorId], references: [monitors.id] }),
+}));
+
+export const incidentsRelations = relations(incidents, ({ one, many }) => ({
+  monitor: one(monitors, { fields: [incidents.monitorId], references: [monitors.id] }),
+  owner: one(profiles, {
+    fields: [incidents.ownerId],
+    references: [profiles.id],
+    relationName: 'incidentOwner',
+  }),
+  acknowledger: one(profiles, {
+    fields: [incidents.acknowledgedBy],
+    references: [profiles.id],
+    relationName: 'incidentAcknowledger',
+  }),
+  events: many(incidentEvents),
+  notificationDeliveries: many(notificationDeliveries),
+}));
+
+export const incidentEventsRelations = relations(incidentEvents, ({ one }) => ({
+  incident: one(incidents, { fields: [incidentEvents.incidentId], references: [incidents.id] }),
+  actor: one(profiles, { fields: [incidentEvents.actorId], references: [profiles.id] }),
+}));
+
+export const monitorNotificationSettingsRelations = relations(
+  monitorNotificationSettings,
+  ({ one }) => ({
+    monitor: one(monitors, {
+      fields: [monitorNotificationSettings.monitorId],
+      references: [monitors.id],
+    }),
+    owner: one(profiles, {
+      fields: [monitorNotificationSettings.ownerId],
+      references: [profiles.id],
+    }),
+  }),
+);
+
+export const notificationDeliveriesRelations = relations(
+  notificationDeliveries,
+  ({ one, many }) => ({
+    owner: one(profiles, {
+      fields: [notificationDeliveries.ownerId],
+      references: [profiles.id],
+    }),
+    monitor: one(monitors, {
+      fields: [notificationDeliveries.monitorId],
+      references: [monitors.id],
+    }),
+    incident: one(incidents, {
+      fields: [notificationDeliveries.incidentId],
+      references: [incidents.id],
+    }),
+    attempts: many(notificationAttempts),
+  }),
+);
+
+export const notificationAttemptsRelations = relations(notificationAttempts, ({ one }) => ({
+  delivery: one(notificationDeliveries, {
+    fields: [notificationAttempts.deliveryId],
+    references: [notificationDeliveries.id],
+  }),
+}));
+
+export const statusPagesRelations = relations(statusPages, ({ one, many }) => ({
+  owner: one(profiles, { fields: [statusPages.ownerId], references: [profiles.id] }),
+  monitors: many(statusPageMonitors),
+}));
+
+export const statusPageMonitorsRelations = relations(statusPageMonitors, ({ one }) => ({
+  statusPage: one(statusPages, {
+    fields: [statusPageMonitors.statusPageId],
+    references: [statusPages.id],
+  }),
+  monitor: one(monitors, {
+    fields: [statusPageMonitors.monitorId],
+    references: [monitors.id],
+  }),
+}));

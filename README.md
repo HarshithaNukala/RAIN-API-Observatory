@@ -152,6 +152,7 @@ values unreadable.
 - [High-level design (HLD)](docs/HLD.md)
 - [Low-level design (LLD)](docs/LLD.md)
 - [Kalvium 17-concept mapping](docs/kalvium-concept-mapping.md)
+- [Viva 3-concept reference](docs/viva-concepts.md)
 - [Supabase setup](docs/supabase-setup.md)
 - [Testing](docs/testing.md)
 - [Deployment](docs/deployment.md)

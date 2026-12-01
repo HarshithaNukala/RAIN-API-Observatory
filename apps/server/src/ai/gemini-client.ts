@@ -24,6 +24,13 @@ export interface GeminiClient {
   analyzeIncident(prompt: BuiltIncidentPrompt): Promise<GeminiAnalysisResult>;
 }
 
+/**
+ * Provider-agnostic interface consumed by `AiAnalysisService`. Swapping Google Gemini for another
+ * LLM vendor requires only implementing this contract without changing routes, storage, or UI.
+ */
+export type IncidentLlmProvider = GeminiClient;
+export type LlmAnalysisResult = GeminiAnalysisResult;
+
 /** Gemini OpenAPI-subset JSON schema matching `AiStructuredAnalysisSchema`. */
 export const GEMINI_ANALYSIS_RESPONSE_SCHEMA = {
   type: 'OBJECT',

@@ -201,8 +201,8 @@ This document maps all **17 mandatory assessment concepts** to their exact imple
 
 ### 16. Relational Schema Design with Primary Keys and Foreign Keys
 
-- **File paths:** `apps/server/src/db/schema.ts`, `apps/server/drizzle/0000`–`0007`
-- **Implementation:** Core RAIN entities reside in PostgreSQL with UUID primary keys and cascading foreign keys: `auth.users(id)` ← `profiles(id)` ← `monitors(owner_id)` ← `monitor_headers(monitor_id)` / `monitor_checks(monitor_id)` / `incidents(monitor_id, owner_id)` ← `incident_events(incident_id)`. Integrity is enforced with `CHECK` constraints, append-only triggers on `incident_events`, and a partial unique index `incidents_one_active_per_monitor_uq` preventing duplicate open incidents.
+- **File paths:** `apps/server/src/db/schema.ts`, `apps/server/src/db/schema.test.ts`, `apps/server/drizzle/0000`–`0007`
+- **Implementation:** Core RAIN entities reside in PostgreSQL with UUID primary keys, typed Drizzle `relations(...)` across all 11 tables, and cascading foreign keys: `auth.users(id)` ← `profiles(id)` ← `monitors(owner_id)` ← `monitor_headers(monitor_id)` / `monitor_checks(monitor_id)` / `incidents(monitor_id, owner_id)` ← `incident_events(incident_id)` (plus `status_pages` / `status_page_monitors` composite PK and `notification_deliveries` / `notification_attempts`). Integrity is enforced with `CHECK` constraints, append-only triggers on `incident_events`, and a partial unique index `incidents_one_active_per_monitor_uq` preventing duplicate open incidents. Verified in `apps/server/src/db/schema.test.ts`.
 - **Assessor explanation:** Relational integrity guarantees that deleting a monitor cleanly cascades to checks, incidents, and notifications, while constraints prevent invalid state transitions at the database level.
 
 ### 17. SQL JOINs (PostgreSQL)
